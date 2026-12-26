@@ -472,20 +472,18 @@ def _conformer_ta_stream(audio, model, parts, verbatim, spoken=()):
         for start, end, words in chunks:
             line, who = [], speakers.at(words[0][0], spoken) if words else None
             for at, word in words:
-                now = speakers.at(at, spoken)
-                if line and now != who:
-                    yield start, int(at * 16000), speakers.label(who) + " ".join(line)
-                    start, line = int(at * 16000), []
-                who = now
+                now, before = speakers.at(at, spoken), []
                 while left and sum(left[0]) / 2 <= at:
-                    a, b = left.pop(0)
-                    if line and b - a >= NEW_LINE_PAUSE_S:
-                        yield start, int(a * 16000), speakers.label(who) + " ".join(line)
-                        line = []
-                    if not line:
-                        start = max(start, int(b * 16000))
-                    line.append(marks.pause(b - a))
-                line.append(word)
+                    before.append(left.pop(0))
+                stop, go = (before[0][0], before[-1][1]) if before else (at, at)
+                long = any(b - a >= NEW_LINE_PAUSE_S for a, b in before)
+                if line and (long or now != who):
+                    yield start, max(start, int(stop * 16000)), speakers.label(who) + " ".join(line)
+                    line = []
+                if not line and (before or now != who):
+                    start = max(start, int(go * 16000))
+                line += [*(marks.pause(b - a) for a, b in before), word]
+                who = now
             if line:
                 yield start, end, speakers.label(who) + " ".join(line)
 
