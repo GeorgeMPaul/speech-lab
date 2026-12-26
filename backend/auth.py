@@ -35,10 +35,16 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
-USERS_FILE = ROOT / "users.json"
-REQUESTS_FILE = ROOT / "requests.json"
+# Everything the running app writes. When it runs under its own Windows account
+# (windows\isolate.ps1) this is a separate folder, the only one it may change.
+DATA = Path(os.environ.get("SPEECH_ELF_DATA") or ROOT)
+USERS_FILE = DATA / "users.json"
+REQUESTS_FILE = DATA / "requests.json"
+DEVICE_KEY_FILE = DATA / "device.key"
+PUBLIC_FILE = DATA / "public.on"      # see main.py: visitors from the open internet
+CLOSED_FILE = DATA / "requests.off"   # no new account requests for now
 CONFIG_FILE = ROOT / "config.env"
-LOG_FILE = ROOT / "logs" / "login.log"
+LOG_FILE = DATA / "logs" / "login.log"
 
 PBKDF2_ITERATIONS = 600_000
 MIN_PASSWORD = 12
@@ -129,16 +135,19 @@ def is_admin(username: str) -> bool:
 def set_vault(username: str, vault: dict) -> None:
     with _store_lock:
         users = read_users()
+        if username not in users:
+            raise LoginError(401, "Not logged in.")
         users[username]["vault"] = vault
         save_users(users)
 
 
 def remove_user(username: str) -> bool:
-    users = read_users()
-    if username not in users:
-        return False
-    del users[username]
-    save_users(users)
+    with _store_lock:
+        users = read_users()
+        if username not in users:
+            return False
+        del users[username]
+        save_users(users)
     return True
 
 
@@ -214,14 +223,47 @@ class Throttle:
             self._fails[key] = (count + 1, now)
             return 0
 
+    def undo(self, key: str) -> None:
+        """This attempt was fine after all. Earlier failures still count."""
+        with self._lock:
+            count, last = self._fails.get(key, (0, 0.0))
+            if count > 1:
+                self._fails[key] = (count - 1, last)
+            else:
+                self._fails.pop(key, None)
+
     def success(self, key: str) -> None:
         with self._lock:
             self._fails.pop(key, None)
 
 
-_by_account = Throttle(free=5)
+class Lane:
+    """Hashing a password is slow on purpose, so a crowd of strangers could keep
+    the whole app waiting. Each lane runs a few at a time and turns the rest away
+    at once. People on a device they have used before have a lane of their own."""
+
+    def __init__(self, running: int, waiting: int):
+        self._run = threading.BoundedSemaphore(running)
+        self._room = threading.BoundedSemaphore(running + waiting)
+
+    def __enter__(self):
+        if not self._room.acquire(blocking=False):
+            raise LoginError(503, "The server is busy. Try again in a moment.", 5)
+        if not self._run.acquire(timeout=5):
+            self._room.release()
+            raise LoginError(503, "The server is busy. Try again in a moment.", 5)
+
+    def __exit__(self, *_):
+        self._run.release()
+        self._room.release()
+
+
+_by_account = Throttle(free=5)   # only names that exist, so strangers can't flush it
+_by_unknown = Throttle(free=5)
 _by_address = Throttle(free=20)
-_hash_slots = threading.BoundedSemaphore(4)  # hashing is slow on purpose
+_strangers = Lane(running=2, waiting=6)
+_known = Lane(running=2, waiting=6)
+_asking = Lane(running=1, waiting=3)
 _used_steps: dict[str, int] = {}
 _used_lock = threading.Lock()
 
@@ -244,13 +286,51 @@ class LoginError(Exception):
         self.status, self.message, self.retry_after = status, message, retry_after
 
 
-def _hash_slot() -> threading.BoundedSemaphore:
-    if not _hash_slots.acquire(timeout=5):
-        raise LoginError(503, "The server is busy. Try again in a moment.", 5)
-    return _hash_slots
+# A browser that has signed in before keeps a signed note saying so. Wrong tries
+# from it are counted apart, so a stranger who keeps guessing at someone's name
+# can't lock that person out of the devices they normally use. The note is not a
+# login: password and code are still needed.
+
+DEVICE_COOKIE = "se_device"
+DEVICE_DAYS = 90
+_device_key: bytes | None = None
 
 
-def login(username: str, password: str, code: str, address: str, remote: bool) -> tuple[str, str]:
+def _device_mac(username: str, rec: dict, made: str, nonce: str) -> str:
+    global _device_key
+    if _device_key is None:
+        try:
+            key = DEVICE_KEY_FILE.read_bytes()
+        except OSError:
+            key = b""
+        if len(key) != 32:
+            key = secrets.token_bytes(32)
+            try:
+                DEVICE_KEY_FILE.write_bytes(key)
+            except OSError:
+                pass  # then notes last until the next start
+        _device_key = key
+    text = "|".join((username, _fingerprint(rec), made, nonce))
+    return hmac.new(_device_key, text.encode(), hashlib.sha256).hexdigest()
+
+
+def new_device(username: str) -> str:
+    rec = load_users().get(username)
+    made, nonce = str(int(time.time())), secrets.token_hex(16)
+    return f"{made}.{nonce}.{_device_mac(username, rec, made, nonce)}" if rec else ""
+
+
+def _is_known(device: str, username: str, rec: dict) -> bool:
+    made, _, rest = device.partition(".")
+    nonce, _, mac = rest.partition(".")
+    if not (made.isascii() and made.isdigit() and len(made) < 12
+            and time.time() - int(made) < DEVICE_DAYS * 86400):
+        return False
+    return hmac.compare_digest(mac.encode(), _device_mac(username, rec, made, nonce).encode())
+
+
+def login(username: str, password: str, code: str, address: str, remote: bool,
+          device: str = "") -> tuple[str, str]:
     """Check both steps. Returns (username, new session ID) or raises LoginError."""
     users = load_users()
     if username not in users and username.lower() in users:
@@ -258,36 +338,44 @@ def login(username: str, password: str, code: str, address: str, remote: bool) -
     rec = users.get(username)
     # Unknown names are not logged: people sometimes type a password there.
     who = username if rec else "(unknown user)"
+    known = bool(rec and device) and _is_known(device, username, rec)
 
-    # Guesses through the public link never lock out someone sitting at this
-    # computer, so the two are counted separately.
-    account_key = f"{'remote' if remote else 'local'}:{username}"
+    # Guesses from outside never lock out someone sitting at this computer or
+    # using a device they signed in on before, so those are counted separately.
+    by_name = _by_account if rec else _by_unknown
+    where = f"device {device.split('.')[1]}" if known else "remote" if remote else "local"
+    account_key = f"{where}:{username}"
     address_key = _address_group(address)
-    wait = _by_account.begin(account_key)
-    if not wait and remote:
-        wait = _by_address.begin(address_key)
+    # The address comes first: once it is blocked, its tries can't lock accounts.
+    wait = _by_address.begin(address_key) if remote and not known else 0
+    if not wait:
+        wait = by_name.begin(account_key)
     if wait:
-        _log("BLOCKED", who, address)
+        _log_blocked(who, address)
         minutes = (wait + 59) // 60
         raise LoginError(429, f"Too many attempts. Try again in {minutes} min.", wait)
 
-    slot = _hash_slot()
     try:
-        # Same work for unknown names, so timing doesn't reveal who has an account.
-        salt = bytes.fromhex(rec["salt"]) if rec else b"\0" * 16
-        rounds = int(rec["iterations"]) if rec else PBKDF2_ITERATIONS
-        got = _hash_password(password, salt, rounds)
-        password_ok = hmac.compare_digest(got, rec["hash"] if rec else "0" * 64) and bool(rec)
-    finally:
-        slot.release()
+        with _known if known or not remote else _strangers:
+            # Same work for unknown names, so timing doesn't reveal who has an account.
+            salt = bytes.fromhex(rec["salt"]) if rec else b"\0" * 16
+            rounds = int(rec["iterations"]) if rec else PBKDF2_ITERATIONS
+            got = _hash_password(password, salt, rounds)
+    except LoginError:  # too busy to look, so it doesn't count as a wrong try
+        by_name.undo(account_key)
+        if remote and not known:
+            _by_address.undo(address_key)
+        raise
+    password_ok = hmac.compare_digest(got, rec["hash"] if rec else "0" * 64) and bool(rec)
 
     if password_ok and not rec.get("totp"):
         _log("NEEDS SETUP", who, address)
-        raise LoginError(403, "This account needs an authenticator app. "
-                              "Restart Speech Elf on its own computer to set it up.")
+        if not remote:  # an outsider isn't told that the password was right
+            raise LoginError(403, "This account needs an authenticator app. "
+                                  "Restart Speech Elf on its own computer to set it up.")
 
     ok = False
-    if password_ok:
+    if password_ok and rec.get("totp"):
         step = matching_step(rec["totp"], re.sub(r"\s", "", code))
         if step is not None:
             with _used_lock:  # each code works once
@@ -302,11 +390,14 @@ def login(username: str, password: str, code: str, address: str, remote: bool) -
                               "If you just used this code, wait for the next one. "
                               "New accounts and resets work once they are approved.")
 
-    _by_account.success(account_key)
-    if remote:
-        _by_address.success(address_key)
+    by_name.success(account_key)
+    if remote and not known:
+        # Only this try. Otherwise someone with an account could clear their
+        # address between guesses at other people's.
+        _by_address.undo(address_key)
+    before = last_sign_in(username)
     _log("OK", who, address)
-    return username, _create_session(username, rec)
+    return username, _create_session(username, rec, before)
 
 
 # ---------- sessions ----------
@@ -329,7 +420,7 @@ def _expired(s: dict, now: float) -> bool:
             or now - s["seen"] > SESSION_IDLE_MINUTES * 60)
 
 
-def _create_session(username: str, rec: dict) -> str:
+def _create_session(username: str, rec: dict, before: dict | None = None) -> str:
     token = secrets.token_urlsafe(32)
     now = time.time()
     with _sessions_lock:
@@ -337,6 +428,7 @@ def _create_session(username: str, rec: dict) -> str:
             del _sessions[k]
         _sessions[_key(token)] = {
             "user": username, "created": now, "seen": now, "fp": _fingerprint(rec),
+            "before": before,
         }
     return token
 
@@ -361,9 +453,24 @@ def verify_session(token: str) -> str | None:
 def touch_session(token: str) -> None:
     """Keep a session alive while a long transcription is still streaming."""
     with _sessions_lock:
+        s, now = _sessions.get(_key(token)), time.time()
+        if s and not _expired(s, now):  # never bring an ended session back
+            s["seen"] = now
+
+
+def session_before(token: str) -> dict | None:
+    """This person's previous sign-in, as it was when this session began."""
+    with _sessions_lock:
         s = _sessions.get(_key(token))
-        if s:
-            s["seen"] = time.time()
+        return s and s["before"]
+
+
+def end_all_sessions(admin: str) -> int:
+    with _sessions_lock:
+        count = len(_sessions)
+        _sessions.clear()
+    _log("ALL OUT", admin, "-")
+    return count
 
 
 def end_session(token: str) -> None:
@@ -386,6 +493,7 @@ def end_session(token: str) -> None:
 
 REQUEST_DAYS = 7
 MAX_REQUESTS = 20
+MAX_PER_ADDRESS = 3          # waiting at once, so one visitor can't fill the list
 MAX_WEB_REQUESTS = 30        # counted apart, so neither can crowd out the other
 DRAFT_SECONDS = 15 * 60
 NEW_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{1,31}")
@@ -422,8 +530,31 @@ def _full() -> LoginError:
                            "Speech Elf to go through them, then try again.")
 
 
+def requests_open() -> bool:
+    return not CLOSED_FILE.exists()
+
+
+def set_requests_open(is_open: bool, admin: str) -> None:
+    if is_open:
+        CLOSED_FILE.unlink(missing_ok=True)
+    else:
+        CLOSED_FILE.touch()
+    _log("REQS OPEN" if is_open else "REQS CLOSED", admin, "-")
+
+
+def _check_room(address: str, waiting: dict) -> None:
+    if not requests_open():
+        raise LoginError(403, "New accounts and resets are closed for now. Ask the person "
+                              "who runs Speech Elf.")
+    here = sum(1 for r in waiting.values() if r.get("source") != "web"
+               and _address_group(r["address"]) == _address_group(address))
+    if _asked_here(waiting) >= MAX_REQUESTS or here >= MAX_PER_ADDRESS:
+        raise _full()
+
+
 def start_request(username: str, password: str, address: str) -> dict:
     """Step 1: choose a name and password; get a key for the authenticator app."""
+    _check_room(address, load_requests())
     username = username.lower()
     if not NEW_NAME_RE.fullmatch(username):
         raise LoginError(400, "Usernames are 2 to 32 characters: a-z, 0-9 and . _ - only.")
@@ -433,15 +564,10 @@ def start_request(username: str, password: str, address: str) -> dict:
     wait = _by_request.begin(_address_group(address))
     if wait:
         raise LoginError(429, f"Too many requests. Try again in {(wait + 59) // 60} min.", wait)
-    if _asked_here(load_requests()) >= MAX_REQUESTS:
-        raise _full()
 
     secret = new_totp_secret()
-    slot = _hash_slot()
-    try:
+    with _asking:
         new = new_login(password, secret)
-    finally:
-        slot.release()
     now, draft_id = time.time(), secrets.token_urlsafe(24)
     name = _find_name(username, load_users()) or username
     with _store_lock:
@@ -467,8 +593,7 @@ def confirm_request(draft_id: str, code: str) -> str:
             raise LoginError(400, "That code did not match. Check that the phone's clock "
                                   "is set automatically, then try the next code.")
         waiting = load_requests()
-        if _asked_here(waiting) >= MAX_REQUESTS:
-            raise _full()
+        _check_room(d["address"], waiting)
         del _drafts[draft_id]
         approval = "".join(secrets.choice(CODE_LETTERS) for _ in range(8))
         waiting[secrets.token_hex(8)] = {
@@ -563,7 +688,7 @@ _logger.propagate = False
 def _log(event: str, who: str, address: str) -> None:
     """Who signed in, when, from where. Never passwords, codes or file names."""
     try:
-        if not _logger.handlers:
+        if not any(isinstance(h, logging.handlers.RotatingFileHandler) for h in _logger.handlers):
             LOG_FILE.parent.mkdir(exist_ok=True)
             handler = logging.handlers.RotatingFileHandler(
                 LOG_FILE, maxBytes=1_000_000, backupCount=5, encoding="utf-8")
@@ -573,6 +698,87 @@ def _log(event: str, who: str, address: str) -> None:
         _logger.info("%-11s  %s  %s", event, who, re.sub(r"[^\w.:-]", "?", address)[:64])
     except OSError:
         pass  # a full disk must not stop people signing in
+
+
+_last_blocked: dict[str, float] = {}
+
+
+def _log_blocked(who: str, address: str) -> None:
+    """At most one line a minute each, so a flood can't push out the rest."""
+    now, key = time.time(), f"{who}|{_address_group(address)}"
+    if len(_last_blocked) > 5000:
+        _last_blocked.clear()
+    if now - _last_blocked.get(key, 0) > 60:
+        _last_blocked[key] = now
+        _log("BLOCKED", who, address)
+
+
+_LOG_LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+  (.{11})  (.+)  (\S+)")
+
+
+def _events():
+    """The login log, oldest first: (local time as text, event, who, address)."""
+    for n in range(5, -1, -1):
+        try:
+            lines = Path(f"{LOG_FILE}.{n}" if n else LOG_FILE).read_text(
+                encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            m = _LOG_LINE.fullmatch(line)
+            if m:
+                yield m[1], m[2].strip(), m[3], m[4]
+
+
+def _seconds(when: str) -> float:
+    return time.mktime(time.strptime(when, "%Y-%m-%d %H:%M:%S"))
+
+
+def _days_ago(days: int) -> str:  # these texts sort by time
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - days * 86400))
+
+
+def last_sign_in(username: str) -> dict | None:
+    """When and where they last signed in, and wrong tries on their name since."""
+    last, failed = None, 0
+    for when, event, who, address in _events():
+        if who != username:
+            continue
+        if event == "OK":
+            last, failed = {"time": _seconds(when), "address": address}, 0
+        elif event in ("FAILED", "BLOCKED"):
+            failed += 1
+    return {**last, "failed": failed} if last else None
+
+
+def warnings(days: int = 7) -> dict:
+    """For the approver: what looked unusual lately. `now` counts the last day."""
+    since, day = _days_ago(days), _days_ago(1)
+    accounts: dict[str, dict] = {}
+    unknown = {"tries": 0, "addresses": set()}
+    new_places, seen, recent = [], {}, 0
+    for when, event, who, address in _events():
+        if event == "OK":
+            places = seen.setdefault(who, set())
+            place = _address_group(address)
+            if places and place not in places and when > since:
+                new_places.append({"who": who, "address": address, "time": _seconds(when)})
+            places.add(place)
+        elif event in ("FAILED", "BLOCKED") and when > since:
+            recent += when > day
+            if who == "(unknown user)":
+                unknown["tries"] += 1
+                unknown["addresses"].add(address)
+            else:
+                a = accounts.setdefault(who, {"tries": 0, "blocked": 0})
+                a["tries" if event == "FAILED" else "blocked"] += 1
+    return {
+        "now": recent >= 10,
+        "accounts": [{"who": w, **a} for w, a in sorted(accounts.items())
+                     if a["tries"] >= 5 or a["blocked"]],
+        "unknown": {"tries": unknown["tries"], "addresses": len(unknown["addresses"])},
+        "new_places": new_places[-10:],
+    }
 
 
 # ---------- command line ----------

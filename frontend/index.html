@@ -5,21 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261226b">
+<link rel="stylesheet" href="styles.css?v=20261226d">
 
-<!-- Theme is applied before paint to avoid a flash of the wrong mode. -->
-<script>
-  (function () {
-    try {
-      var saved = localStorage.getItem("se-theme");
-      var theme = saved ||
-        (window.matchMedia &&
-         window.matchMedia("(prefers-color-scheme: dark)").matches
-          ? "dark" : "light");
-      document.documentElement.setAttribute("data-theme", theme);
-    } catch (e) {}
-  })();
-</script>
+<!-- Applied before paint to avoid a flash of the wrong mode. -->
+<script src="theme.js"></script>
 
 <!-- Cursive/artsy display fonts. If offline, the browser falls back to a
      system cursive face, so the app still works without the network. -->
@@ -64,6 +53,7 @@
           fill="none" stroke="currentColor" stroke-width="1.5"/>
   </svg>
 </header>
+<p id="last-sign-in" class="last-sign-in hidden" role="status"></p>
 
 <nav class="tabs" role="tablist">
   <button class="tab active" role="tab" aria-selected="true" data-tab="transcribe">
@@ -403,8 +393,8 @@
   <p class="footnote">for L.P</p>
 </footer>
 
-<script src="vault.js?v=20261226b"></script>
-<script src="app.js?v=20261226b"></script>
-<script src="ocr.js?v=20260731a"></script>
+<script src="vault.js?v=20261226d"></script>
+<script src="app.js?v=20261226d"></script>
+<script src="ocr.js?v=20261226d"></script>
 </body>
 </html>

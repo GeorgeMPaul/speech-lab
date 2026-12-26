@@ -3,6 +3,9 @@ users.json
 .session_secret
 config.env
 requests.json
+device.key
+public.on
+requests.off
 website.key
 *.tmp
 logs/

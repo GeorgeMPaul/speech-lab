@@ -1260,3 +1260,6 @@ table.word-table .w-text { font-weight: 600; word-break: break-word; }
 .login-card .people-row .btn.primary { width: auto; margin: 0; }
 .people-link { width: auto; padding: 0 14px; border-radius: 999px; font-size: 0.9rem; text-decoration: none; color: var(--ink); }
 .people-link:hover { transform: none; }
+.last-sign-in { max-width: 720px; margin: 14px auto 0; padding: 0 20px; text-align: center; font-size: 0.9rem; color: var(--muted); }
+.last-sign-in.warn { color: var(--danger); }
+#users li { margin-bottom: 8px; }

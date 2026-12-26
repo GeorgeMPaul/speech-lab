@@ -22,12 +22,16 @@ Run:
     uvicorn main:app --host 127.0.0.1 --port 8000
 """
 
+import asyncio
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
@@ -69,18 +73,42 @@ MAX_OCR_MB = int(os.environ.get("MAX_OCR_MB", "100"))
 #
 # Paths reachable without a session — signing in and asking for an account.
 PUBLIC_PATHS = {"/login.html", "/account.html", "/styles.css", "/vault.js", "/favicon.ico",
+                "/theme.js", "/login.js", "/account.js",
                 "/api/login", "/api/request", "/api/request/confirm",
-                "/fonts/parisienne-latin-ext.woff2", "/fonts/parisienne-latin.woff2", "/fonts/quicksand-latin-ext.woff2", "/fonts/quicksand-latin.woff2"}
-MAX_PUBLIC_BYTES = 4096  # largest body accepted from someone not signed in
+                "/fonts/parisienne-latin-ext.woff2", "/fonts/parisienne-latin.woff2",
+                "/fonts/quicksand-latin-ext.woff2", "/fonts/quicksand-latin.woff2"}
+MB = 1024 * 1024
+MAX_PUBLIC_BYTES = 4096   # largest body accepted from someone not signed in
+PUBLIC_BODY_SECONDS = 10  # and the time they get to send it
+MAX_BODY_BYTES = MB       # signed in, when no file is sent
+
+# Requests that carry a file, and the most each may send. These are also the slow
+# ones, so one person, or one stolen login, can't take up the whole computer.
+DICTATION_MAX_MB = int(os.environ.get("DICTATION_MAX_MB", "25"))
+UPLOAD_PATHS = {
+    "/api/transcribe": (MAX_UPLOAD_MB + 1) * MB,
+    "/api/dictate": (DICTATION_MAX_MB + 1) * MB,
+    "/api/ocr": (MAX_OCR_MB + 1) * MB,
+    "/api/ocr/pdf": (MAX_OCR_MB + 1) * MB,
+}
+JOBS_EACH, JOBS_ALL = 3, 8
+
+# The names this app answers to: this computer and its private Tailscale address.
+# Anything else is another website trying to pass itself off as this one.
+HOSTS = {"localhost", "127.0.0.1", "[::1]"} | {
+    h.strip().lower() for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h.strip()}
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    # Pages may only talk to this server (the lettering is local too), so
-    # a script slipped into a page can't send transcripts elsewhere by fetch.
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "microphone=(self), camera=(), geolocation=(), payment=(), usb=()",
+    # Only this app's own script files run. Text from a document or a recording
+    # can't become a script, and pages may only talk to this server.
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; script-src 'self'; "
         "style-src 'self' 'unsafe-inline'; "
         "font-src 'self'; img-src 'self' data: blob:; "
         "media-src 'self' blob:; connect-src 'self'; object-src 'none'; "
@@ -93,9 +121,41 @@ def is_https(scope, headers: Headers) -> bool:
     return scope.get("scheme") == "https" or headers.get("x-forwarded-proto") == "https"
 
 
-def cookie_name(https: bool) -> str:
+def cookie_name(https: bool, name: str = auth.SESSION_COOKIE) -> str:
     # Browsers only accept a __Host- cookie over HTTPS and from this exact site.
-    return "__Host-" + auth.SESSION_COOKIE if https else auth.SESSION_COOKIE
+    return "__Host-" + name if https else name
+
+
+def from_internet(headers: Headers) -> bool:
+    """Tailscale marks visitors from the open internet (Funnel) and removes any
+    such mark a visitor sends. Cloudflare's tunnel has its own."""
+    return "tailscale-funnel-request" in headers or "cf-ray" in headers \
+        or "cf-connecting-ip" in headers
+
+
+_jobs: dict[str, int] = {}  # username → files being worked on now
+_jobs_lock = threading.Lock()
+
+
+@contextmanager
+def _job(user: str):
+    """Yields a problem to report, or None when there is room."""
+    with _jobs_lock:
+        if _jobs.get(user, 0) >= JOBS_EACH:
+            problem = "You already have several files in progress. Wait for one to finish."
+        elif sum(_jobs.values()) >= JOBS_ALL:
+            problem = "Speech Elf is busy with other files. Try again in a few minutes."
+        else:
+            problem = None
+            _jobs[user] = _jobs.get(user, 0) + 1
+    try:
+        yield problem
+    finally:
+        if problem is None:
+            with _jobs_lock:
+                _jobs[user] -= 1
+                if not _jobs[user]:
+                    del _jobs[user]
 
 
 class SessionAuthMiddleware:
@@ -105,7 +165,7 @@ class SessionAuthMiddleware:
     middleware buffers responses, which would break the live-streaming
     transcript. This passes the stream straight through.
 
-    The check happens before the request body is read, so a stranger's upload
+    The checks happen before the request body is read, so a stranger's upload
     is never received. Unauthenticated page loads are redirected to
     /login.html; API calls get a 401 JSON.
     """
@@ -135,32 +195,117 @@ class SessionAuthMiddleware:
                     out["Strict-Transport-Security"] = "max-age=31536000"
                 if path.startswith("/api/"):
                     out["Cache-Control"] = "no-store"
-            elif token:
+            elif token and path not in PUBLIC_PATHS:
                 auth.touch_session(token)
             await send(message)
 
         refusal = self._refusal(scope, path, headers, token)
-        await (refusal or self.app)(scope, receive, guarded_send)
+        if refusal:
+            await refusal(scope, receive, guarded_send)
+        elif path in PUBLIC_PATHS and scope["method"] not in ("GET", "HEAD"):
+            await self._small(scope, receive, guarded_send)
+        elif path in UPLOAD_PATHS and scope["method"] == "POST":
+            await self._upload(scope, receive, guarded_send, auth.verify_session(token))
+        else:
+            await self.app(scope, receive, guarded_send)
+
+    async def _small(self, scope, receive, send):
+        """Take a stranger's short message whole, so none can be sent for ever."""
+        body, more = b"", True
+        try:
+            async with asyncio.timeout(PUBLIC_BODY_SECONDS):
+                while more:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    body += message.get("body", b"")
+                    more = message.get("more_body", False)
+        except TimeoutError:
+            await _refuse(408, "That took too long.")(scope, receive, send)
+            return
+        given = False
+
+        async def replay():
+            nonlocal given
+            if given:
+                return await receive()
+            given = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+    async def _upload(self, scope, receive, send, user):
+        with _job(user or "") as problem:
+            if problem:
+                await _refuse(429, problem)(scope, receive, send)
+                return
+            files = scope["speech_elf_files"] = []
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                # The handlers delete their file. This is for a visitor who leaves
+                # just before the work starts, when that would never happen.
+                for name in files:
+                    _delete(name)
 
     @staticmethod
     def _refusal(scope, path, headers, token):
         """The response that turns this request away, or None to let it in."""
-        if scope["method"] not in ("GET", "HEAD") and headers.get(
-            "sec-fetch-site", "same-origin"
-        ) not in ("same-origin", "none"):
-            return JSONResponse({"detail": "Request came from another site."}, status_code=403)
-        if path in PUBLIC_PATHS and scope["method"] not in ("GET", "HEAD"):
-            size = headers.get("content-length", "")
-            if not (size.isdecimal() and int(size) <= MAX_PUBLIC_BYTES):
-                return JSONResponse({"detail": "Bad request."}, status_code=413)
-        if path in PUBLIC_PATHS or auth.verify_session(token):
-            return None
-        if path.startswith("/api/"):
-            return JSONResponse({"detail": "Not logged in."}, status_code=401)
-        return RedirectResponse("/login.html", status_code=302)
+        host = headers.get("host", "").lower()
+        if re.sub(r":\d+$", "", host) not in HOSTS and not re.fullmatch(
+                r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:\d+)?", host):
+            return _refuse(400, "Speech Elf does not answer at this address.")
+        if from_internet(headers) and not auth.PUBLIC_FILE.exists():
+            return _refuse(403, "Speech Elf is private. Public access is turned off.")
+        if scope["method"] not in ("GET", "HEAD"):
+            origin = headers.get("origin")
+            if headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none") or (
+                    origin is not None and urlsplit(origin).netloc.lower() != host):
+                return _refuse(403, "Request came from another site.")
+            limit = (MAX_PUBLIC_BYTES if path in PUBLIC_PATHS
+                     else UPLOAD_PATHS.get(path, MAX_BODY_BYTES))
+            size = headers.get("content-length", "0" if path not in PUBLIC_PATHS
+                               and "transfer-encoding" not in headers else "")
+            if not (size.isascii() and size.isdecimal()):
+                return _refuse(411, "Bad request.")
+            too_big = len(size) > 15 or int(size) > limit
+        else:
+            too_big = False
+        if path not in PUBLIC_PATHS and not auth.verify_session(token):
+            if path.startswith("/api/"):
+                return _refuse(401, "Not logged in.")
+            return RedirectResponse("/login.html", status_code=302)
+        if too_big:
+            return _refuse(413, "Bad request." if path in PUBLIC_PATHS
+                           else f"That is too large. The limit is {limit // MB} MB.")
+        return None
 
 
-app = FastAPI(title="Speech Elf")
+def _refuse(status: int, why: str) -> JSONResponse:
+    # The body was not read, so the connection can't be used again.
+    return JSONResponse({"detail": why}, status_code=status, headers={"Connection": "close"})
+
+
+def _delete(name: str) -> None:
+    try:
+        os.unlink(name)
+    except OSError:
+        pass  # already gone, or still open: whoever has it open deletes it
+
+
+# A folder on this computer, as it can appear in another program's error message.
+_PATHS = re.compile(r"[A-Za-z]:[\\/][^'\"\n:*?<>|]*|(?<![\w:/.])/(?:[\w.@+-]+/)+[\w.@+-]*")
+
+
+def problem_text(e: Exception) -> str:
+    """An error for the person, without details of this computer."""
+    if isinstance(e, (ValueError, RuntimeError)):
+        return _PATHS.sub("(file)", str(e))[:600]
+    print(f"Problem: {type(e).__name__}", flush=True)  # the kind only, never contents
+    return "Something went wrong with this file or text. Try again, or try another one."
+
+
+app = FastAPI(title="Speech Elf", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionAuthMiddleware)
 
 
@@ -179,12 +324,11 @@ def _login_error(request: Request, e: auth.LoginError):
 
 
 def visitor(request: Request) -> tuple[str, bool]:
-    """(address, came from outside this computer). Visitors through Cloudflare
-    carry its header, and Tailscale's forwarding header sets request.client, so
-    neither can pass as someone sitting here."""
-    cloudflare = request.headers.get("cf-connecting-ip")
-    address = cloudflare or (request.client.host if request.client else "unknown")
-    return address, bool(cloudflare) or address not in ("127.0.0.1", "::1")
+    """(address, came from outside this computer). The address is the one Tailscale
+    passes on, which replaces any that the visitor sends. No other header counts:
+    a visitor could make one up."""
+    address = request.client.host if request.client else "unknown"
+    return address, from_internet(request.headers) or address not in ("127.0.0.1", "::1")
 
 
 def current_user(request: Request) -> str:
@@ -204,9 +348,11 @@ def current_admin(request: Request) -> str:
 
 @app.post("/api/login")
 def login(req: LoginRequest, request: Request):
-    username, token = auth.login(
-        req.username.strip(), req.password, req.code, *visitor(request))
     https = is_https(request.scope, request.headers)
+    device_cookie = cookie_name(https, auth.DEVICE_COOKIE)
+    username, token = auth.login(
+        req.username.strip(), req.password, req.code, *visitor(request),
+        device=request.cookies.get(device_cookie, "")[:200])
     # Replace, rather than add to, any session this browser already had.
     auth.end_session(request.cookies.get(cookie_name(https), ""))
     # The locked data key; only this person's password or recovery key opens it.
@@ -216,6 +362,10 @@ def login(req: LoginRequest, request: Request):
     resp.set_cookie(
         cookie_name(https), token, path="/", httponly=True, samesite="lax", secure=https
     )
+    # Not a login: see auth.py.
+    resp.set_cookie(
+        device_cookie, auth.new_device(username), path="/", httponly=True,
+        samesite="strict", secure=https, max_age=auth.DEVICE_DAYS * 86400)
     return resp
 
 
@@ -233,9 +383,12 @@ def logout(request: Request):
 @app.get("/api/me")
 def me(request: Request):
     user = current_user(request)
-    out = {"username": user, "auth": True, "admin": auth.is_admin(user)}
+    https = is_https(request.scope, request.headers)
+    out = {"username": user, "auth": True, "admin": auth.is_admin(user),
+           "before": auth.session_before(request.cookies.get(cookie_name(https), ""))}
     if out["admin"]:
         out["waiting"] = len(auth.load_requests())
+        out["warning"] = auth.warnings()["now"]
     return out
 
 
@@ -279,13 +432,44 @@ def confirm_account(req: ConfirmRequest):
 @app.get("/api/people")
 def people(request: Request):
     current_admin(request)
-    return auth.people()
+    return {**auth.people(), "open": auth.requests_open(), "warnings": auth.warnings(),
+            "public": auth.PUBLIC_FILE.exists()}
 
 
 @app.post("/api/people/decide")
 def decide(req: Decision, request: Request):
     admin = current_admin(request)
     return {"username": auth.decide_request(req.id, req.approve, req.code, admin)}
+
+
+class PersonChoice(BaseModel):
+    username: str = Field(max_length=64)
+
+
+class OpenChoice(BaseModel):
+    open: bool
+
+
+@app.post("/api/people/remove")
+def remove_person(req: PersonChoice, request: Request):
+    admin = current_admin(request)
+    if req.username == admin:
+        raise HTTPException(400, "You can't remove yourself here.")
+    if not auth.remove_user(req.username):
+        raise HTTPException(404, "There is no such person.")
+    auth._log("REMOVED", req.username, f"by:{admin}")
+    return {"ok": True}
+
+
+@app.post("/api/people/sign-out-all")
+def sign_everyone_out(request: Request):
+    return {"count": auth.end_all_sessions(current_admin(request))}
+
+
+@app.post("/api/people/requests")
+def open_or_close_requests(req: OpenChoice, request: Request):
+    auth.set_requests_open(req.open, current_admin(request))
+    return {"open": req.open}
 
 
 @app.post("/api/people/check")
@@ -353,16 +537,17 @@ def health():
     try:
         ipa._get_backend("en")
     except Exception as e:
-        espeak_ok, espeak_error = False, str(e)
+        espeak_ok, espeak_error = False, problem_text(e)
     try:
         import thamizhi
         thamizhi_status = thamizhi.is_available()
+        thamizhi_status.pop("flookup", None)
     except Exception as e:
-        thamizhi_status = {"ok": False, "reason": str(e)}
+        thamizhi_status = {"ok": False, "reason": problem_text(e)}
     try:
         ocr_status = ocr.is_available()
     except Exception as e:
-        ocr_status = {"ok": False, "reason": str(e)}
+        ocr_status = {"ok": False, "reason": problem_text(e)}
     return {
         "status": "ok" if espeak_ok else "degraded",
         "whisper_model": transcription.MODEL_SIZE,
@@ -394,10 +579,10 @@ def convert_ipa(req: IPARequest):
             result["tanglish"] = tanglish.to_tanglish(text)
         return result
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, problem_text(e))
     except Exception as e:
         # e.g. eSpeak NG missing — surface a readable message as JSON
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, problem_text(e))
 
 
 # Plain `def` (not async) → threadpool, so the (possibly slow) first-time
@@ -414,11 +599,11 @@ def analyze_morphology(req: MorphologyRequest):
     try:
         return morphology.analyze(text, req.language, req.tamil_engine)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, problem_text(e))
     except Exception as e:
         # e.g. model download failed, or Foma missing for ThamizhiMorph —
         # surface a readable message the UI can display.
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, problem_text(e))
 
 
 # Plain `def` (not async) so FastAPI runs it in a threadpool — the server
@@ -427,6 +612,7 @@ def analyze_morphology(req: MorphologyRequest):
 # so the client shows the transcript appearing live.
 @app.post("/api/transcribe")
 def transcribe(
+    request: Request,
     file: UploadFile = File(...),
     language: str = Form("auto"),
     model: str = Form("auto"),
@@ -455,6 +641,7 @@ def transcribe(
             raise HTTPException(400, problem)
 
     with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        request.scope["speech_elf_files"].append(tmp.name)
         size = 0
         while chunk := file.file.read(1024 * 1024):
             size += len(chunk)
@@ -478,7 +665,7 @@ def transcribe(
                     evt["filename"] = file.filename
                 yield json.dumps(evt, ensure_ascii=False) + "\n"
         except Exception as e:  # surface as a stream event, not a dropped connection
-            yield json.dumps({"type": "error", "message": str(e)}) + "\n"
+            yield json.dumps({"type": "error", "message": problem_text(e)}) + "\n"
         finally:
             try:
                 os.unlink(tmp_path)
@@ -492,11 +679,11 @@ def transcribe(
 # POSTs each one here. Speed matters more than absolute accuracy, so a fast
 # model is used by default (override with DICTATION_MODEL=small|medium|large).
 DICTATION_MODEL = os.environ.get("DICTATION_MODEL", "small")
-DICTATION_MAX_MB = int(os.environ.get("DICTATION_MAX_MB", "25"))
 
 
 @app.post("/api/dictate")
 def dictate(
+    request: Request,
     file: UploadFile = File(...),
     language: str = Form("auto"),
     hotwords: str = Form(""),
@@ -514,6 +701,7 @@ def dictate(
         raise HTTPException(400, "Key terms too long (max 1000 characters).")
 
     with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        request.scope["speech_elf_files"].append(tmp.name)
         size = 0
         while chunk := file.file.read(1024 * 1024):
             size += len(chunk)
@@ -534,7 +722,7 @@ def dictate(
             "tanglish": result.get("tanglish", ""),
         }
     except Exception as e:
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, problem_text(e))
     finally:
         try:
             os.unlink(tmp_path)
@@ -558,12 +746,12 @@ def ocr_capabilities():
     try:
         caps = ocr.capabilities()
     except Exception as e:
-        raise HTTPException(500, str(e))
+        raise HTTPException(500, problem_text(e))
     caps["max_upload_mb"] = MAX_OCR_MB
     return caps
 
 
-def _save_ocr_upload(file: UploadFile) -> tuple[str, str]:
+def _save_ocr_upload(request: Request, file: UploadFile) -> tuple[str, str]:
     """Validate the extension/size and spool the upload to a temp file."""
     ext = Path(file.filename or "").suffix.lower()
     if ext not in OCR_EXTENSIONS:
@@ -574,6 +762,7 @@ def _save_ocr_upload(file: UploadFile) -> tuple[str, str]:
             f"Allowed: {', '.join(sorted(OCR_EXTENSIONS))}",
         )
     with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        request.scope["speech_elf_files"].append(tmp.name)
         size = 0
         while chunk := file.file.read(1024 * 1024):
             size += len(chunk)
@@ -603,11 +792,12 @@ def _parse_settings(settings: str) -> dict:
 # of a frozen spinner (and keeps the Cloudflare tunnel from timing out).
 @app.post("/api/ocr")
 def run_ocr(
+    request: Request,
     file: UploadFile = File(...),
     settings: str = Form("{}"),
 ):
     opts = _parse_settings(settings)
-    tmp_path, _ext = _save_ocr_upload(file)
+    tmp_path, _ext = _save_ocr_upload(request, file)
     filename = file.filename or "document"
 
     def event_stream():
@@ -616,9 +806,12 @@ def run_ocr(
         yield json.dumps({"type": "start", "filename": filename}) + "\n"
         try:
             for evt in ocr.process_stream(tmp_path, filename, opts):
+                for part, key in ((evt, "message"), (evt.get("page") or {}, "error")):
+                    if part.get(key):
+                        part[key] = _PATHS.sub("(file)", part[key])
                 yield json.dumps(evt, ensure_ascii=False) + "\n"
         except Exception as e:
-            yield json.dumps({"type": "error", "message": str(e)}) + "\n"
+            yield json.dumps({"type": "error", "message": problem_text(e)}) + "\n"
         finally:
             try:
                 os.unlink(tmp_path)
@@ -630,22 +823,23 @@ def run_ocr(
 
 @app.post("/api/ocr/pdf")
 def ocr_searchable_pdf(
+    request: Request,
     file: UploadFile = File(...),
     settings: str = Form("{}"),
 ):
     """Same document back, with an invisible, selectable text layer added."""
     opts = _parse_settings(settings)
-    tmp_path, _ext = _save_ocr_upload(file)
+    tmp_path, _ext = _save_ocr_upload(request, file)
     filename = file.filename or "document"
     stem = Path(filename).stem or "document"
     try:
         data = ocr.searchable_pdf(tmp_path, filename, opts)
     except ValueError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, problem_text(e))
     except RuntimeError as e:
-        raise HTTPException(501, str(e))
+        raise HTTPException(501, problem_text(e))
     except Exception as e:
-        raise HTTPException(500, f"{type(e).__name__}: {e}")
+        raise HTTPException(500, problem_text(e))
     finally:
         try:
             os.unlink(tmp_path)
@@ -655,7 +849,8 @@ def ocr_searchable_pdf(
         content=data,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="{stem}-searchable.pdf"'
+            "Content-Disposition":
+                f"attachment; filename*=UTF-8''{quote(stem, safe='')}-searchable.pdf"
         },
     )
 

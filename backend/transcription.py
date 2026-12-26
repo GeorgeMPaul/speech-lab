@@ -22,11 +22,12 @@ import os
 import threading
 from pathlib import Path
 
-from faster_whisper import WhisperModel, decode_audio
+from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions
 
 import indic_conformer
 import indic_transcribe_local
+import media
 import tanglish
 
 DEVICE = os.environ.get("WHISPER_DEVICE", "cpu")
@@ -203,17 +204,18 @@ def transcribe_stream(
         {"type": "done", "text", "tanglish"}                       (final)
     """
     size = resolve_model(model, language)
+    audio_input = media.load_audio(path)
     whisper = get_model(size)
     if size in TAMIL_ONLY_MODELS:
         language = "ta"
     if size == "whisper-tamil":
-        yield from _whisper_tamil_stream(path, whisper, hotwords)
+        yield from _whisper_tamil_stream(audio_input, whisper, hotwords)
         return
     if size == "indic-conformer":
-        yield from _conformer_stream(path, whisper)
+        yield from _conformer_stream(audio_input, whisper)
         return
     if size == "indic-transcribe":
-        yield from _indic_transcribe_stream(path, whisper, language)
+        yield from _indic_transcribe_stream(audio_input, whisper, language)
         return
 
     # "mix" = code-switched Tamil + English. Detect language per segment so a
@@ -226,10 +228,8 @@ def transcribe_stream(
     # The colloquial primer is Tamil, so it must only be applied to Tamil
     # audio. On auto-detect, find the language first (same VAD'd audio
     # Whisper would use) and lock it in if it's Tamil.
-    audio_input = path
     detected_prob = None
     if colloquial and decode_language is None and not code_mixed:
-        audio_input = decode_audio(path, sampling_rate=whisper.feature_extractor.sampling_rate)
         vad_kw = {}
         if VAD_FILTER:
             vad_kw = dict(
@@ -324,14 +324,13 @@ def transcribe_stream(
     yield {"type": "done", "text": full_text, "tanglish": full_tanglish}
 
 
-def _whisper_tamil_stream(path: str, model, hotwords: str | None):
+def _whisper_tamil_stream(audio, model, hotwords: str | None):
     """Tamil Whisper version of transcribe_stream: same events, Tamil only.
 
     This fine-tune drops speech when it is given Whisper's usual 30 s windows
     (80 words on a 68 s test recording, against 115 in pieces of up to 10 s),
     so the audio is cut at pauses into short pieces first.
     """
-    audio = decode_audio(path, sampling_rate=16000)
     hot = hotwords.strip() if hotwords and hotwords.strip() else None
 
     def pieces():
@@ -348,9 +347,8 @@ def _whisper_tamil_stream(path: str, model, hotwords: str | None):
     yield from _piece_events("whisper-tamil", "ta", 1.0, audio, pieces())
 
 
-def _conformer_stream(path: str, model):
+def _conformer_stream(audio, model):
     """IndicConformer version of transcribe_stream: same events, Tamil only."""
-    audio = decode_audio(path, sampling_rate=indic_conformer.SAMPLE_RATE)
     pieces = (
         (start, end, model.transcribe(audio[start:end]))
         for start, end in indic_conformer.speech_chunks(audio, VAD_THRESHOLD)
@@ -358,9 +356,8 @@ def _conformer_stream(path: str, model):
     yield from _piece_events("indic-conformer", "ta", 1.0, audio, pieces)
 
 
-def _indic_transcribe_stream(path: str, model, language: str | None):
+def _indic_transcribe_stream(audio, model, language: str | None):
     """Indic-Transcribe version of transcribe_stream: same events."""
-    audio = decode_audio(path, sampling_rate=indic_transcribe_local.SAMPLE_RATE)
     prob = 1.0
     if language == "mix":
         language = "ta"  # it writes one script; mixed speech is heard as Tamil

@@ -158,14 +158,13 @@ Loaded automatically by `run.bat`. Key settings:
 
 - `WHISPER_MODEL` — model used when "Auto" is chosen: `small` | `medium` | `large`.
 - `WARMUP_MODEL` — pre-load a model at startup so the first transcription
-  isn't a slow cold start (important behind Cloudflare, which times out a
-  silent origin after ~100s).
+  isn't a slow cold start.
 - `THAMIZHI_FLOOKUP` — path to Foma's `flookup` for the ThamizhiMorph engine.
 - `TESSERACT_CMD` — path to `tesseract.exe` (needed on Windows; the installer
   doesn't add it to `PATH`).
 - `OCR_ENGINE` — what "Auto" resolves to: `auto` | `tesseract` | `easyocr`.
 - `OCR_DPI` — default render resolution for scanned pages (the UI overrides it).
-- `OCR_MAX_PAGES` / `OCR_MAX_PIXELS` / `MAX_OCR_MB` — safety limits.
+- `OCR_MAX_PAGES` / `OCR_MAX_PIXELS` / `MAX_OCR_MB` / `MAX_AUDIO_HOURS` — safety limits.
 - `EASYOCR_MODEL_DIR` — where EasyOCR caches its downloaded models.
 
 ## Using it from another device
@@ -188,14 +187,14 @@ and `run.bat` are both running.
 - **Check it is private:** `tailscale serve status` must say `tailnet only`. If it says
   `Funnel on`, it is open to the internet; `tailscale serve --bg 8000` makes it private.
 
-**Public link (Cloudflare), for demos without patient data.** Start `run.bat`, then
-`run-public-demo.bat`. Cloudflare decrypts the traffic on its servers, so it could
-technically see audio and transcripts sent through the link.
+**Open to the internet (Tailscale Funnel).** Off unless you turn it on: Speech Elf
+refuses every visitor who comes from the internet until `go-public.bat` has run, even
+if Funnel itself is on. See [Security](#security) first.
 
 ## User accounts
 
 Nothing works without signing in: every page, upload and result needs it, on
-this computer as well as through the public link. The first account is made when
+this computer as well as from outside. The first account is made when
 `run.bat` starts, and that person approves everyone else.
 
 - **New person:** they choose **Create an account** on the sign-in page, pick a
@@ -215,6 +214,9 @@ this computer as well as through the public link. The first account is made when
 .venv\Scripts\python backend\auth.py list
 .venv\Scripts\python backend\auth.py remove meera
 ```
+
+If Speech Elf runs under its own Windows account, type
+`set SPEECH_ELF_DATA=C:\ProgramData\SpeechElf\data` in the same window first.
 
 ### Accounts asked for on a public website (optional)
 
@@ -246,7 +248,9 @@ contacts a website.
   the app, so protect that file like a password.
 - Each authenticator code works once.
 - After 5 wrong tries on an account there is a wait of 1 minute, doubling to 15.
-  Tries through the public link and on this computer are counted separately.
+  Tries from outside, on this computer and on a device you have signed in on before are
+  counted separately, so a stranger can't lock you out of your own device. 20 wrong
+  tries from one address block that address.
 - You are signed out after 60 minutes without use, after 12 hours in any case,
   and whenever the server restarts.
 - **Only the uploader has their files.** The server keeps no recordings or
@@ -258,6 +262,36 @@ contacts a website.
 - This means no routine access for whoever runs the computer, not that access is
   impossible: a file has to be readable here while it is being transcribed.
 - `logs/login.log` records sign-ins, failures and blocks with time and address.
+
+---
+
+## Security
+
+**Run it under its own Windows account.** Do this before anyone else can reach it.
+Open PowerShell with "Run as administrator" in this folder:
+
+```
+powershell -ExecutionPolicy Bypass -File windows\isolate.ps1
+```
+
+From then on `run.bat` starts Speech Elf as the Windows user `SpeechElf`, which can't open
+your private files, change the program or connect out. Use every model once before
+this. `-Undo` at the end of the command reverses it. Files outside your own user folder
+that every user of the computer may read, on a second drive for example, stay readable.
+
+**Before `go-public.bat`:** have someone independent test the app, make sure your ethics
+approval covers a public sign-in page, turn on BitLocker, and keep the computer updated.
+
+**Turn public access off at once:** `go-private.bat`. To stop everything, stop `run.bat`.
+
+**See what is going on:** the **People** page lists wrong tries, blocks and sign-ins
+from new addresses in the last 7 days, and can remove a person, sign everyone out and
+stop new requests. Everyone is shown their own last sign-in.
+
+**Security updates:** `run.bat` checks once a week and tells you. To check now:
+`.venv\Scripts\python backend\check_updates.py`.
+
+**Found a flaw?** Please tell the owner privately, not in a public issue.
 
 ---
 
@@ -330,6 +364,8 @@ speech-lab/
 ├── backend/
 │   ├── main.py            # FastAPI app + session auth + static file serving
 │   ├── auth.py            # user accounts (users.json), two-step login, sessions + CLI
+│   ├── media.py           # opens recordings safely
+│   ├── check_updates.py   # security updates for the packages
 │   ├── website.py         # collects accounts asked for on a public website (optional)
 │   ├── transcription.py   # faster-whisper wrapper (lazy-loaded models)
 │   ├── ipa.py             # phonemizer/espeak-ng wrapper, Tamil auto-detect
@@ -350,7 +386,10 @@ speech-lab/
 ├── config.env             # model and path settings (not committed)
 ├── run.bat                # Windows launcher (this computer only)
 ├── run-offline.bat        # the same, without contacting the internet
-└── run-public-demo.bat    # public Cloudflare link, demos only
+├── go-public.bat          # opens the sign-in page to the internet (off by default)
+├── go-private.bat         # closes it again
+├── windows/isolate.ps1    # runs the app under its own Windows account
+└── tests/                 # attacks on the app, with made-up people
 ```
 
 ## API
@@ -378,5 +417,4 @@ speech-lab/
 - Tamil IPA comes from espeak-ng's Tamil rules. Tamil script is largely
   phonetic, so quality is good, but exact narrow transcription of dialectal
   variation isn't captured — fine for therapy worksheet use.
-- The server binds to `127.0.0.1` (this computer only); the Cloudflare tunnel
-  is for demos only. See "Using it from another device".
+- The server binds to `127.0.0.1` (this computer only). See "Using it from another device".

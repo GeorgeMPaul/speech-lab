@@ -1,0 +1,307 @@
+"""Attacks on Speech Elf, with made-up people. Run: python -m pytest tests"""
+
+import io
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ["SPEECH_ELF_DATA"] = tempfile.mkdtemp()
+os.environ["TEMP"] = os.environ["TMPDIR"] = tempfile.mkdtemp()
+sys.path.insert(0, str(ROOT / "backend"))
+
+from starlette.testclient import TestClient  # noqa: E402
+
+import auth  # noqa: E402
+import main  # noqa: E402
+import media  # noqa: E402
+import ocr  # noqa: E402
+
+PASSWORD = "Correct-horse-battery-9"
+OUTSIDE = ("203.0.113.9", 5000)
+
+
+def person(name, admin=False):
+    secret = auth.new_totp_secret()
+    auth.set_login(name, {**auth.new_login(PASSWORD, secret), "admin": admin})
+    return secret
+
+
+def browser(address=("127.0.0.1", 5000), host="localhost"):
+    return TestClient(main.app, base_url=f"http://{host}", client=address, follow_redirects=False)
+
+
+def sign_in(c, name, secret, password=PASSWORD):
+    auth._used_steps.clear()
+    code = auth.totp_code(secret, int(time.time()) // 30)
+    return c.post("/api/login", json={"username": name, "password": password, "code": code})
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    monkeypatch.setattr(auth, "PBKDF2_ITERATIONS", 1000)
+    for f in (auth.USERS_FILE, auth.REQUESTS_FILE, auth.PUBLIC_FILE, auth.CLOSED_FILE):
+        f.unlink(missing_ok=True)
+    if auth.LOG_FILE.exists():
+        auth.LOG_FILE.write_text("")
+    for t in (auth._by_account, auth._by_unknown, auth._by_address, auth._by_request):
+        t._fails.clear()
+    auth._sessions.clear()
+    auth._drafts.clear()
+    auth._last_blocked.clear()
+
+
+def tone(seconds=1):
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(8000)
+        w.writeframes(b"\x00\x20" * 8000 * seconds)
+    return out.getvalue()
+
+
+# ---------- a stranger ----------
+
+def test_stranger_reaches_only_the_sign_in_pages():
+    c = browser(OUTSIDE)
+    for route in main.app.routes:
+        for method in getattr(route, "methods", None) or ["GET"]:
+            path = getattr(route, "path", "")
+            if path.startswith("/api/") and path not in main.PUBLIC_PATHS:
+                assert c.request(method, path).status_code == 401, path
+    for path in ("/", "/app.js", "/people.html", "/docs", "/openapi.json", "/../users.json"):
+        assert c.get(path).status_code == 302, path
+
+
+def test_public_access_is_off_until_turned_on():
+    c = browser(OUTSIDE)
+    for mark in ("Tailscale-Funnel-Request", "CF-Connecting-IP", "CF-Ray"):
+        assert c.get("/login.html", headers={mark: "?1"}).status_code == 403
+    auth.PUBLIC_FILE.touch()
+    assert c.get("/login.html", headers={"Tailscale-Funnel-Request": "?1"}).status_code == 200
+
+
+def test_made_up_address_does_not_beat_the_limit():
+    auth.PUBLIC_FILE.touch()
+    c = browser(OUTSIDE)
+    seen = [c.post("/api/login", json={"username": f"n{i}", "password": "x" * 12, "code": "1"},
+                   headers={"CF-Connecting-IP": f"198.51.100.{i}"}).status_code for i in range(24)]
+    assert seen == [401] * 20 + [429] * 4
+
+
+def test_own_account_does_not_reset_the_address_limit():
+    secret = person("asha")
+    c = browser(OUTSIDE)
+    for i in range(19):
+        c.post("/api/login", json={"username": f"n{i}", "password": "x" * 12, "code": "1"})
+    assert sign_in(c, "asha", secret).status_code == 200
+    c.cookies.clear()
+    last = [c.post("/api/login", json={"username": f"m{i}", "password": "x" * 12, "code": "1"})
+            .status_code for i in range(3)]
+    assert last == [401, 429, 429]
+
+
+def test_stranger_cannot_lock_someone_out_of_their_own_device():
+    secret = person("asha")
+    mine = browser(("198.51.100.7", 1))
+    assert sign_in(mine, "asha", secret).status_code == 200
+    mine.post("/api/logout")
+    stranger = browser(OUTSIDE)
+    for _ in range(8):
+        last = sign_in(stranger, "asha", secret, "wrong-wrong-wrong")
+    assert last.status_code == 429
+    assert sign_in(browser(("198.51.100.8", 1)), "asha", secret).status_code == 429  # new device
+    assert sign_in(mine, "asha", secret).status_code == 200
+
+
+def test_device_note_is_not_a_login_and_cannot_be_forged():
+    secret = person("asha")
+    c = browser(OUTSIDE)
+    sign_in(c, "asha", secret)
+    note = c.cookies[auth.DEVICE_COOKIE]
+    rec = auth.load_users()["asha"]
+    assert auth._is_known(note, "asha", rec)
+    person("bala")
+    assert not auth._is_known(note, "bala", auth.load_users()["bala"])
+    for bad in ("", ".", "..", "1.2.3", note[:-1] + "x", "9" * 400, "é.é.é"):
+        assert not auth._is_known(bad, "asha", rec), bad
+    other = browser(OUTSIDE)
+    other.cookies.set(auth.DEVICE_COOKIE, note)
+    assert other.get("/api/me").status_code == 401
+    person("asha")  # a reset ends it
+    assert not auth._is_known(note, "asha", auth.load_users()["asha"])
+
+
+def test_requests_are_limited_per_visitor_and_can_be_closed():
+    c = browser(OUTSIDE)
+
+    def ask(who, name):
+        r = who.post("/api/request", json={"username": name, "password": PASSWORD})
+        if r.status_code != 200:
+            return r.status_code
+        code = auth.totp_code(r.json()["key"], int(time.time()) // 30)
+        return who.post("/api/request/confirm", json={"id": r.json()["id"], "code": code}).status_code
+
+    assert [ask(c, f"new{i}") for i in range(4)] == [200, 200, 200, 503]
+    other = browser(("198.51.100.7", 1))
+    assert ask(other, "newer") == 200
+    auth.set_requests_open(False, "asha")
+    assert ask(other, "newest") == 403
+
+
+def test_strange_hosts_and_other_sites_are_refused():
+    assert browser(host="evil.example").get("/login.html").status_code == 400
+    assert browser(host="speechelf.xyz").get("/login.html").status_code == 400
+    assert browser(host="pc.tail1234.ts.net").get("/login.html").status_code == 200
+    c = browser()
+    body = {"username": "a", "password": "x", "code": "1"}
+    for headers in ({"Origin": "https://evil.example"}, {"Origin": "null"},
+                    {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}):
+        assert c.post("/api/login", json=body, headers=headers).status_code == 403
+    assert c.post("/api/login", json=body, headers={"Origin": "http://localhost"}).status_code == 401
+
+
+def test_large_or_unmeasured_messages_are_refused_unread():
+    c = browser()
+
+    def endless():
+        raise AssertionError("the body was read")
+        yield b""
+
+    assert c.post("/api/login", content=endless()).status_code == 411
+    assert c.post("/api/login", content=b"x" * 5000).status_code == 413
+    secret = person("asha")
+    sign_in(c, "asha", secret)
+    assert c.post("/api/transcribe", content=endless()).status_code == 411
+    big = str((main.MAX_UPLOAD_MB + 2) * main.MB)
+    assert c.post("/api/transcribe", content=b"", headers={"Content-Length": big}).status_code == 413
+    assert c.post("/api/ipa", content=b"x" * (main.MB + 1)).status_code == 413
+
+
+# ---------- sessions ----------
+
+def test_idle_session_is_not_revived_by_a_public_page():
+    secret = person("asha")
+    c = browser()
+    sign_in(c, "asha", secret)
+    for s in auth._sessions.values():
+        s["seen"] -= 2 * 3600
+    c.get("/styles.css")
+    assert c.get("/api/me").status_code == 401
+
+
+def test_last_sign_in_and_warnings():
+    asha, bala = person("asha", admin=True), person("bala")
+    c = browser()
+    assert sign_in(c, "bala", bala).status_code == 200
+    assert c.get("/api/me").json()["before"] is None
+    for _ in range(3):
+        sign_in(browser(OUTSIDE), "bala", bala, "wrong-wrong-wrong")
+    sign_in(browser(("198.51.100.7", 1)), "bala", bala)
+    sign_in(c, "bala", bala)
+    before = c.get("/api/me").json()["before"]
+    assert before["address"] == "198.51.100.7" and before["failed"] == 0
+    for _ in range(8):
+        sign_in(browser(OUTSIDE), "bala", bala, "wrong-wrong-wrong")
+    a = browser()
+    sign_in(a, "asha", asha)
+    w = a.get("/api/people").json()["warnings"]
+    assert w["accounts"][0]["who"] == "bala" and w["accounts"][0]["tries"] >= 5
+    assert any(p["address"] == "198.51.100.7" for p in w["new_places"])
+
+
+# ---------- someone with an account ----------
+
+def test_only_the_approver_manages_people():
+    asha, bala = person("asha", admin=True), person("bala")
+    b, a = browser(), browser()
+    sign_in(b, "bala", bala)
+    for path, body in (("remove", {"username": "asha"}), ("sign-out-all", {}),
+                       ("requests", {"open": False}), ("check", {}),
+                       ("decide", {"id": "x", "approve": True})):
+        assert b.post(f"/api/people/{path}", json=body).status_code == 403
+    assert b.get("/api/people").status_code == 403
+    sign_in(a, "asha", asha)
+    assert a.post("/api/people/remove", json={"username": "asha"}).status_code == 400
+    assert a.post("/api/people/remove", json={"username": "bala"}).status_code == 200
+    assert b.get("/api/me").status_code == 401  # signed out at once
+
+
+def test_ocr_settings_cannot_add_options_to_tesseract():
+    evil = 'abc" --tessdata-dir \\\\evil\\share\t-c\u00a0debug_file=C:\\x.bat \n\u2003-c a=b\\'
+    s = ocr.Settings({"whitelist": evil, "psm": "6 --x", "oem": "1;", "language": "en --y"})
+    for posix in (True, False):  # pytesseract uses posix=False on Windows
+        args = shlex.split(s.tesseract_config(), posix=posix)
+        assert len(args) == 6 and args[4] == "-c" and args[5].startswith("tessedit_char_whitelist=")
+
+
+def test_playlists_and_other_formats_are_not_opened(tmp_path):
+    (tmp_path / "secret.wav").write_bytes(tone())
+    for name, text in (("a.mp4", "ffconcat version 1.0\nfile secret.wav\n"),
+                       ("b.ts", "#EXTM3U\n#EXTINF:10,\nsecret.wav\n#EXT-X-ENDLIST\n")):
+        (tmp_path / name).write_text(text)
+        with pytest.raises(ValueError):
+            media.load_audio(str(tmp_path / name))
+    assert len(media.load_audio(str(tmp_path / "secret.wav"))) == pytest.approx(16000, abs=50)
+
+    for name, data in (("a.pdf", b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'),
+                       ("b.png", b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 9 9\n%%EOF\n")):
+        (tmp_path / name).write_bytes(data)
+        events = list(ocr.process_stream(str(tmp_path / name), name, {"mode": "ocr"}))
+        assert "error" in json.dumps(events) and not any(
+            e.get("page", {}).get("text") for e in events)
+
+
+def test_long_recordings_are_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "MAX_AUDIO_HOURS", 2 / 3600)
+    (tmp_path / "long.wav").write_bytes(tone(5))
+    with pytest.raises(ValueError, match="at most"):
+        media.load_audio(str(tmp_path / "long.wav"))
+
+
+def test_one_person_cannot_use_every_place():
+    with main._job("a") as p1, main._job("a") as p2, main._job("a") as p3, main._job("a") as p4:
+        assert (p1, p2, p3) == (None, None, None) and "several" in p4
+        with main._job("b") as q:
+            assert q is None
+    assert not main._jobs
+
+
+def test_uploads_are_deleted_and_errors_hide_folders(monkeypatch):
+    secret = person("asha")
+    c = browser()
+    sign_in(c, "asha", secret)
+    seen = []
+
+    def broken(path, **_):
+        seen.append(path)
+        raise RuntimeError(f"cannot open '{path}' or C:\\Users\\someone\\file.wav")
+        yield
+
+    monkeypatch.setattr(main.transcription, "transcribe_stream", broken)
+    r = c.post("/api/transcribe", files={"file": ("a.wav", tone())})
+    assert r.status_code == 200 and seen and not Path(seen[0]).exists()
+    assert "someone" not in r.text and Path(seen[0]).name not in r.text
+    assert not list(main.WORK_DIR.glob("*.wav"))
+
+
+# ---------- pages ----------
+
+def test_pages_run_only_script_files():
+    policy = main.SECURITY_HEADERS["Content-Security-Policy"]
+    assert "script-src 'self';" in policy
+    for page in (ROOT / "frontend").glob("*.html"):
+        text = page.read_text(encoding="utf-8")
+        assert not re.search(r"<script(?![^>]*\bsrc=)", text), page.name
+        assert not re.search(r"\son\w+=", text), page.name
+    for name in ("login.html", "account.html"):
+        text = (ROOT / "frontend" / name).read_text(encoding="utf-8")
+        for asset in re.findall(r'(?:src|href)="([\w.]+\.(?:js|css))', text):
+            assert f"/{asset}" in main.PUBLIC_PATHS, asset
