@@ -11,6 +11,7 @@ import time
 import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -266,35 +267,46 @@ def test_long_recordings_are_stopped(tmp_path, monkeypatch):
         media.load_audio(str(tmp_path / "long.wav"))
 
 
-def test_only_the_chosen_part_is_read(tmp_path, monkeypatch):
+def test_only_the_chosen_parts_are_read(tmp_path, monkeypatch):
     path = str(tmp_path / "a.wav")
     Path(path).write_bytes(tone(5))
     whole = media.load_audio(path)
-    assert (media.load_audio(path, 1.5, 3) == whole[24000:48000]).all()
-    assert (media.load_audio(path, 4) == whole[64000:]).all()
+    assert (media.load_audio(path, [(1.5, 3)]) == whole[24000:48000]).all()
+    assert (media.load_audio(path, [(4, None)]) == whole[64000:]).all()
+    joined = media.load_audio(path, [(0.5, 1), (2, 2.01), (4.5, None)])
+    assert (joined == np.concatenate([whole[8000:16000], whole[32000:32160], whole[72000:]])).all()
     with pytest.raises(ValueError, match="after the end"):
-        media.load_audio(path, 9)
+        media.load_audio(path, [(9, None)])
     monkeypatch.setattr(media, "MAX_AUDIO_HOURS", 4 / 3600)
-    assert len(media.load_audio(path, 0, 2)) == 32000  # the rest is never read
+    assert len(media.load_audio(path, [(0, 2)])) == 32000  # the rest is never read
 
 
-def test_chosen_part_is_checked_and_times_fit_the_recording(monkeypatch):
-    c = browser()
+def test_chosen_parts_are_checked_and_times_fit_the_recording(monkeypatch):
+    c, seen = browser(), []
     sign_in(c, "asha", person("asha"))
 
-    def fake(path, start, end, **_):
-        assert (start, end) == (2.5, 4)
-        yield {"type": "segment", "start": 0.1, "end": 1.2, "text": "x", "tanglish": ""}
+    def fake(path, parts, **_):
+        seen.append(parts)
+        for a, b in ((0.1, 1.5), (1.5, 2.2)):
+            yield {"type": "segment", "start": a, "end": b, "text": "x", "tanglish": ""}
 
     monkeypatch.setattr(main.transcription, "transcribe_stream", fake)
 
     def send(**part):
         return c.post("/api/transcribe", files={"file": ("a.wav", tone())}, data=part)
 
-    for start, end in (("3", "2"), ("-1", "2"), ("nan", "2"), ("0", "nan"), ("0", "inf"), ("inf", "")):
-        assert send(start=start, end=end).status_code in (400, 422), (start, end)
-    line = json.loads(send(start="2.5", end="4").text.splitlines()[1])
-    assert (line["start"], line["end"]) == (2.6, 3.7)
+    for start, end in (("3", "2"), ("-1", "2"), ("nan", "2"), ("0", "nan"), ("0", "inf"), ("inf", ""),
+                       ("0,3", "2"), ("0,1", "2,3"), ("4,0", "5,1"), ("0,3", ",4"), ("x", "")):
+        assert send(start=start, end=end).status_code == 400, (start, end)
+
+    def times(**part):
+        lines = [json.loads(x) for x in send(**part).text.splitlines()]
+        return [(x["start"], x["end"]) for x in lines if x["type"] == "segment"]
+
+    assert times(start="2.5,10", end="4,") == [(2.6, 4), (10, 10.7)]
+    assert times(start="2.5") == [(2.6, 4), (4, 4.7)]
+    assert times() == [(0.1, 1.5), (1.5, 2.2)]
+    assert seen == [[(2.5, 4), (10, None)], [(2.5, None)], None]
 
 
 def test_one_person_cannot_use_every_place():

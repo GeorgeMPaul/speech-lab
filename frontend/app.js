@@ -246,7 +246,7 @@ function jobToRecord(job) {
     text: job.els ? job.els.ta.value : job.text || "",
     tanglish: job.els && job.els.romTa ? job.els.romTa.value : job.tanglish || "",
     segments: job.segments || [],
-    trim: job.trim || null,
+    pieces: job.pieces || null,
     lineStarts: job.lineStarts || null,
     language: job.language || "",
     duration: job.duration || 0,
@@ -366,8 +366,9 @@ function renderJobCard(job) {
   const tsBtn = btn("Timestamps", "ghost");
   const copyBtn = btn("Copy", "ghost");
   const dlBtn = btn("Download .txt", "");
+  const docxBtn = btn("Download .docx", "");
   const delBtn = btn("Remove", "ghost");
-  actions.append(tsBtn, copyBtn, dlBtn, delBtn);
+  actions.append(tsBtn, copyBtn, dlBtn, docxBtn, delBtn);
 
   head.append(left, actions);
 
@@ -431,6 +432,9 @@ function renderJobCard(job) {
   dlBtn.addEventListener("click", () =>
     downloadText(`${job.baseName}-transcript.txt`, jobText(job))
   );
+  docxBtn.addEventListener("click", () =>
+    downloadBlob(`${job.baseName}-transcript.docx`, makeDocx([jobForDocx(job)]))
+  );
   delBtn.addEventListener("click", () => removeJob(job));
 }
 
@@ -446,10 +450,25 @@ function removeJob(job) {
   if (running && job.status === "running") return;
   if (job.els.media) job.els.media.pause();
   if (job._url) { URL.revokeObjectURL(job._url); job._url = null; }
+  clearTimeout(_saveTimers[job.id]);
   dbDelete(job.id);
   jobs = jobs.filter((j) => j.id !== job.id);
   if (job.els && job.els.card) job.els.card.remove();
   updateControls();
+}
+
+function jobForDocx(job) {
+  const about = [LANG_NAMES[job.language] || job.language || "", job.duration ? fmtTime(job.duration) : ""]
+    .filter(Boolean).join(" · ") + Replay.trimNote(job);
+  return { title: job.name || "audio", about, text: job.els.ta.value, tanglish: job.els.romTa.value.trim() };
+}
+
+function downloadBlob(filename, blob) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 /* Combined text for copy/download: transcript, plus Tanglish if present. */
@@ -482,10 +501,10 @@ async function processQueue() {
 
   const pending = jobs.filter((j) => j.status === "queued");
   let done = jobs.filter((j) => j.status === "done").length;
-  const total = jobs.length;
 
   for (const job of pending) {
-    setStatus($("tr-status"), `Transcribing ${done + 1} of ${total}…`);
+    if (!jobs.includes(job)) continue; // removed while it waited
+    setStatus($("tr-status"), `Transcribing ${done + 1} of ${jobs.length}…`);
     try {
       await transcribeJob(job);
       job.status = "done";
@@ -521,15 +540,14 @@ async function transcribeJob(job) {
   job.lineStarts = null;
   job.tanglish = "";
   Replay.refresh(job);
-  const { start: from, end: to } = job.trim || { start: 0, end: null };
 
   const started = Date.now();
   let duration = 0;
-  let lastEnd = (job.trim && job.trim.start) || 0;
+  let lastEnd = 0;
   const tick = setInterval(() => {
     const elapsed = Math.round((Date.now() - started) / 1000);
     if (duration > 0) {
-      const pct = Math.min(99, Math.round(((lastEnd - from) / duration) * 100));
+      const pct = Math.min(99, Math.round((Replay.keptBefore(job, lastEnd) / duration) * 100));
       setJobStatus(job, `Transcribing… ${pct}% (${elapsed}s)`);
     } else {
       setJobStatus(job, `Transcribing… ${elapsed}s`);
@@ -540,8 +558,11 @@ async function transcribeJob(job) {
   form.append("file", job.file);
   form.append("language", $("tr-language").value);
   form.append("model", $("tr-model").value);
-  if (from) form.append("start", from);
-  if (to != null) form.append("end", to);
+  if (job.pieces) { // several parts are read as one recording
+    const parts = Replay.kept(job);
+    form.append("start", parts.map((p) => p.start).join(","));
+    form.append("end", parts.map((p) => p.end ?? "").join(","));
+  }
   form.append("hotwords", ($("tr-hotwords") && $("tr-hotwords").value) || "");
 
   try {
@@ -658,6 +679,7 @@ function updateControls() {
     : "Transcribe all";
 
   btnDownloadAll.classList.toggle("hidden", !anyDone);
+  $("btn-download-docx").classList.toggle("hidden", !anyDone);
   btnClear.classList.toggle("hidden", !haveJobs || running);
 
   const count = jobs.length;
@@ -731,7 +753,8 @@ async function restoreJobs() {
       text: r.text || "",
       tanglish: r.tanglish || "",
       segments: r.segments || [],
-      trim: r.trim || null,
+      // "trim" is from the first version of trimming, which had one piece.
+      pieces: r.pieces || (r.trim ? [{ ...r.trim, keep: true }] : null),
       lineStarts: r.lineStarts || null,
       language: r.language || "",
       duration: r.duration || 0,
@@ -752,8 +775,16 @@ restoreJobs();
 
 /* ---- download all as a zip ---- */
 
+const finished = () => jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
+
+// One Word document: every transcript under its own heading.
+$("btn-download-docx").addEventListener("click", () => {
+  const done = finished();
+  if (done.length) downloadBlob("transcripts.docx", makeDocx(done.map(jobForDocx)));
+});
+
 btnDownloadAll.addEventListener("click", () => {
-  const done = jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
+  const done = finished();
   if (!done.length) return;
   const used = {};
   const files = done.map((j) => {
@@ -762,12 +793,7 @@ btnDownloadAll.addEventListener("click", () => {
     else used[nm] = 1;
     return { name: nm, text: jobText(j) };
   });
-  const blob = makeZip(files);
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = "transcripts.zip";
-  a.click();
-  URL.revokeObjectURL(a.href);
+  downloadBlob("transcripts.zip", makeZip(files));
 });
 
 /* Minimal, dependency-free ZIP builder (STORE method, no compression).
@@ -804,14 +830,14 @@ function makeZip(fileEntries) {
     const localOffset = offset;
 
     push(u32(0x04034b50)); push(u16(20)); push(u16(0)); push(u16(0));
-    push(u16(0)); push(u16(0));               // time, date
+    push(u16(0)); push(u16(0x21));            // time, date (1 January 1980)
     push(u32(crc)); push(u32(data.length)); push(u32(data.length));
     push(u16(nameBytes.length)); push(u16(0));
     push(nameBytes); push(data);
 
     const c = [];
     c.push(u32(0x02014b50)); c.push(u16(20)); c.push(u16(20));
-    c.push(u16(0)); c.push(u16(0)); c.push(u16(0)); c.push(u16(0));
+    c.push(u16(0)); c.push(u16(0)); c.push(u16(0)); c.push(u16(0x21));
     c.push(u32(crc)); c.push(u32(data.length)); c.push(u32(data.length));
     c.push(u16(nameBytes.length)); c.push(u16(0)); c.push(u16(0));
     c.push(u16(0)); c.push(u16(0)); c.push(u32(0)); c.push(u32(localOffset));

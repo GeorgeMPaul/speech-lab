@@ -5,13 +5,14 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
 
 1. **Transcribe** — upload one or many audio files (Tamil or English) at once.
    Each file is transcribed in turn, its transcript streaming in live, and each
-   gets its own editable, downloadable text. **Trim** a recording first to transcribe
-   only part of it, and use the **replay controls** (replay a line, repeat, slow down,
-   skip back) while you correct the text. **Pick the model**: Whisper small, medium
+   gets its own editable, downloadable text. **Trim** a recording, or **split** it and
+   leave parts out, before you transcribe it: it stays one recording with one transcript.
+   **Replay controls** (replay a line, repeat, slow down, skip back) help you correct
+   the text. **Pick the model**: Whisper small, medium
    or large-v3, or one of three [Tamil and Indic models](#tamil-and-indic-models).
    Auto uses the Whisper model set in `config.env`.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
-   version. Download individually or all together as a `.zip`. Powered by
+   version. Download as text or Word (`.docx`), individually or all together. Powered by
    [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running locally.
 2. **Text to IPA** — convert English or Tamil text to the International Phonetic
    Alphabet, with a word-by-word breakdown (plus Tanglish for Tamil). Powered by
@@ -401,7 +402,8 @@ speech-lab/
 │   ├── vault.js           # encrypts each person's saved copies in the browser
 │   ├── fonts/             # lettering, served locally (SIL Open Font License)
 │   ├── styles.css
-│   ├── replay.js          # trimming and replay controls for each recording
+│   ├── docx.js            # makes Word documents in the browser
+│   ├── replay.js          # trimming, splitting and replay controls for each recording
 │   └── app.js
 ├── config.example.env     # copied to config.env at the first start
 ├── config.env             # model and path settings (not committed)
@@ -417,7 +419,7 @@ speech-lab/
 
 | Method | Path              | Body                                  | Returns |
 |--------|-------------------|---------------------------------------|---------|
-| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, optional `start` and `end` in seconds | NDJSON stream → `{language, duration, text, segments[]}` |
+| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
 | POST   | `/api/dictate`    | multipart: `file` (short mic clip), `language`, `hotwords` | `{text, language, tanglish}` |
 | POST   | `/api/ipa`        | JSON: `{text, language}` (auto/ta/en) | `{language, ipa, words[]}` |
 | POST   | `/api/morphology` | JSON: `{text, language, tamil_engine}` (auto/ta/en · stanza/thamizhi) | `{language, engine, utterances[], summary}` |

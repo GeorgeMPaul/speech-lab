@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261226g">
+<link rel="stylesheet" href="styles.css?v=20261226h">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261226g"></script>
+<script src="theme.js?v=20261226h"></script>
 </head>
 <body>
 
@@ -68,12 +68,13 @@
       <li>Upload a recording only if you have the patient’s consent, or are otherwise allowed to use it. Keep names out of file names.</li>
       <li>Choose the language and a model. <b>Auto</b> uses Whisper. For Tamil, also try <b>Indic-Transcribe</b> and <b>IndicConformer</b>, because each model makes different mistakes. Greyed-out models aren’t installed.</li>
       <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The two Indic models ignore it.</li>
-      <li>Add your files. Each can be up to 200 MB. To transcribe only part of one, open <b>Trim</b> under its player and choose where to start and end.</li>
-      <li>Press <b>Transcribe all</b>. The whole file is still sent and then deleted, but nothing outside the part you chose is transcribed. The recording itself isn’t cut.</li>
+      <li>Add your files. Each can be up to 200 MB. To transcribe only some of one, open <b>Trim and split</b> under its player and choose where to start and end.</li>
+      <li>To leave out a piece in the middle, play or click to where it begins, press <b>Split here</b>, do the same where it ends, then untick <b>Keep</b> for that part. However you trim and split, it stays one recording with one transcript, and playing it skips what you left out. Times are those of the whole recording.</li>
+      <li>Press <b>Transcribe all</b>. The whole file is still sent and then deleted, but only what you kept is transcribed. The recording itself isn’t cut.</li>
       <li>Listen again and correct the text before you use it. Click a word, then press <b>Replay line</b> to hear that line again. <b>Repeat</b> keeps playing it, and <b>Speed</b> slows it down.</li>
       <li>You can do this without leaving the text: <b>Alt+K</b> plays or pauses, <b>Alt+J</b> and <b>Alt+L</b> go back and forward 3 seconds, and <b>Alt+R</b> replays the line. On a Mac, use Option for Alt.</li>
       <li><b>Timestamps</b> lists every line as first transcribed. Click a time to play that line.</li>
-      <li>Download what you need to keep. Saved copies stay locked in this browser and don’t appear on your other devices. <b>Clear all</b> deletes them for good.</li>
+      <li>Download what you need to keep, as text or as a Word document (.docx). <b>Download all (.docx)</b> puts every transcript in one document. Saved copies stay locked in this browser and don’t appear on your other devices. <b>Clear all</b> deletes them for good.</li>
     </ul>
   </details>
 
@@ -117,6 +118,7 @@
   <div class="actions">
     <button id="btn-transcribe" class="btn primary" disabled>Transcribe all</button>
     <button id="btn-download-all" class="btn hidden">Download all (.zip)</button>
+    <button id="btn-download-docx" class="btn hidden" title="One Word document with every transcript">Download all (.docx)</button>
     <button id="btn-clear" class="btn ghost hidden">Clear all</button>
     <span id="tr-status" class="status" role="status"></span>
   </div>
@@ -419,9 +421,10 @@
 
 <footer class="site-foot"><p>Recordings and documents are deleted from the server once they are processed. Saved transcripts stay locked in your own browser.</p><p class="lp">for L.P</p></footer>
 
-<script src="vault.js?v=20261226g"></script>
-<script src="replay.js?v=20261226g"></script>
-<script src="app.js?v=20261226g"></script>
-<script src="ocr.js?v=20261226g"></script>
+<script src="vault.js?v=20261226h"></script>
+<script src="docx.js?v=20261226h"></script>
+<script src="replay.js?v=20261226h"></script>
+<script src="app.js?v=20261226h"></script>
+<script src="ocr.js?v=20261226h"></script>
 </body>
 </html>

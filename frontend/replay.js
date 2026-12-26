@@ -1,6 +1,8 @@
-/* Speech Elf — choosing the part of a recording to transcribe, and playing it
-   again while correcting the text. Everything here happens in the browser. The
-   recording is never cut: the server is told which part to read. */
+/* Speech Elf — choosing what to transcribe of a recording, and playing it again
+   while correcting the text. Everything here happens in the browser. The recording
+   is never cut: the server is told which parts to read. However it is trimmed and
+   split, it stays one recording with one transcript, and what was left out is
+   skipped when it is played. Times are those of the whole recording. */
 
 const Replay = (() => {
   "use strict";
@@ -37,9 +39,39 @@ const Replay = (() => {
     return text.split(":").reduce((total, n) => total * 60 + Number(n), 0);
   }
 
-  const trimNote = (job) => !job.trim ? "" :
-    ` · part from ${fmtTime(job.trim.start)} to ` +
-    (job.trim.end == null ? "the end" : fmtTime(job.trim.end));
+  /* ---- what is kept ---- */
+
+  // job.pieces: [{ start, end, keep }], each starting where the last one ended.
+  // An end of null is the end of the recording. No pieces: all of it.
+  const piecesOf = (job) => job.pieces || [{ start: 0, end: null, keep: true }];
+  const endOf = (p) => p.end ?? Infinity;
+  const span = (p) => `${fmtTime(p.start)} to ${p.end == null ? "the end" : fmtTime(p.end)}`;
+
+  /* The parts to transcribe; neighbours that are both kept count as one. */
+  function kept(job) {
+    const parts = [];
+    for (const { start, end, keep } of piecesOf(job)) {
+      const last = parts[parts.length - 1];
+      if (!keep) continue;
+      if (last && last.end === start) last.end = end;
+      else parts.push({ start, end });
+    }
+    return parts;
+  }
+
+  /* Seconds kept before this time of the recording, and the way back. */
+  const keptBefore = (job, time) => kept(job).reduce(
+    (sum, p) => sum + clamp(time - p.start, 0, endOf(p) - p.start), 0);
+  function timeAt(job, seconds) {
+    const parts = kept(job);
+    for (const p of parts) {
+      if (seconds < endOf(p) - p.start) return p.start + Math.max(0, seconds);
+      seconds -= endOf(p) - p.start;
+    }
+    return endOf(parts[parts.length - 1]);
+  }
+
+  const trimNote = (job) => (job.pieces ? ` · kept ${kept(job).map(span).join(", ")}` : "");
 
   /* ---- where each line starts in the text, kept right while it is edited ---- */
 
@@ -93,7 +125,7 @@ const Replay = (() => {
     const box = make("div", "job-player");
     const bar = make("div", "replay-bar");
     const trimBox = make("details", "trim");
-    let part = null;   // { start, end } being played; stops or repeats at its end
+    let part = null;   // { start, end, skip } being played; stops or repeats at its end
     let line = 0;      // the line being corrected
     let field = "text"; // the text box used last
     let connected = false;
@@ -101,14 +133,17 @@ const Replay = (() => {
     const length = () => (Number.isFinite(media.duration) ? media.duration : null);
     const play = () => media.play().catch(() => {});
 
-    function playPart(start, end) {
-      part = { start: Math.max(0, start), end };
+    // skip: jump over what is left out
+    function playPart(start, end, skip = false) {
+      part = { start: Math.max(0, start), end, skip };
       media.currentTime = part.start;
       play();
     }
 
     function skip(seconds) {
-      media.currentTime = clamp(media.currentTime + seconds, 0, length() ?? Infinity);
+      const now = media.currentTime;
+      const to = skipping() ? timeAt(job, keptBefore(job, now) + seconds) : now + seconds;
+      media.currentTime = clamp(to, 0, length() ?? now);
     }
 
     const toggle = () => { if (media.paused) play(); else media.pause(); };
@@ -143,20 +178,28 @@ const Replay = (() => {
         if (document.activeElement === text) { text.blur(); text.focus(); } // scrolls to it
       }
       const s = job.segments[line];
-      playPart(s.start - PAD, s.end + PAD);
+      playPart(s.start - PAD, s.end + PAD, true);
     }
 
-    /* -- stopping or repeating at the end of a part -- */
+    /* -- stopping or repeating at the end of a part, and jumping over what is left out -- */
+
+    // While trimming, everything can be heard. Afterwards only what was kept.
+    const skipping = () => !!job.pieces && (part ? part.skip : job.status === "done");
 
     function atEnd() {
-      if (repeat.checked) { playPart(part.start, part.end); return; }
+      if (part && repeat.checked) { playPart(part.start, part.end, part.skip); return; }
       media.pause();
       part = null;
     }
     function watch() {
       if (media.paused) return;
-      if (part && !media.seeking) {
-        const now = media.currentTime;
+      const now = media.currentTime;
+      const next = skipping() && !media.seeking
+        ? kept(job).find((p) => now < endOf(p)) || { start: Infinity } : null;
+      if (next && now < next.start - 0.03) {
+        if (next.start >= (part ? part.end : Infinity)) atEnd();
+        else media.currentTime = next.start;
+      } else if (part && !media.seeking) {
         // Moved elsewhere by hand: carry on from there.
         if (now < part.start - 0.5 || now > part.end + 1) part = null;
         else if (now >= part.end) atEnd();
@@ -168,6 +211,10 @@ const Replay = (() => {
         if (other !== media) other.pause();
       }
       playBtn.textContent = "Pause";
+      // At the end of what is kept: start over, as at the end of a recording.
+      if (skipping() && media.currentTime >= endOf(kept(job).at(-1)) - 0.05) {
+        media.currentTime = kept(job)[0].start;
+      }
       requestAnimationFrame(watch);
     });
     media.addEventListener("pause", () => { playBtn.textContent = "Play"; });
@@ -255,19 +302,93 @@ const Replay = (() => {
       () => setTrim(media.currentTime, trim().end, "start"));
     const endHere = button("End here", "End at the point the player has reached",
       () => setTrim(trim().start, media.currentTime, "end"));
-    const hearPart = button("Play this part", "Play only the part that will be transcribed",
-      () => playPart(trim().start, trim().end ?? length() ?? Infinity));
-    const useAll = button("Use whole recording", "Undo the trim", () => setTrim(0, null));
-    const needPlayer = [startHere, endHere, hearPart];
+    const splitHere = button("Split here", "Divide the recording at the point the player has reached", split);
+    const hearKept = button("Play what’s kept", "Play what will be transcribed, without the rest",
+      () => playPart(kept(job)[0].start, kept(job).at(-1).end ?? length() ?? Infinity, true));
+    const useAll = button("Use whole recording", "Undo all trimming and splitting",
+      () => setPieces([{ start: 0, end: null, keep: true }]));
+    const needPlayer = [startHere, endHere, splitHere, hearKept];
+    const splitProblem = make("p", "replay-problem hidden",
+      "To split, first play or click to a point between the two handles.");
+    splitProblem.setAttribute("role", "status");
+    const pieceList = make("ol", "trim-pieces");
+    const pieceMarks = make("div");
+    wave.prepend(pieceMarks);
 
     const trimTools = make("div", "replay-bar");
-    trimTools.append(startWrap, startHere, endWrap, endHere, hearPart, useAll);
-    trimBox.append(summary, track, trimTools);
+    trimTools.append(startWrap, startHere, endWrap, endHere, splitHere, hearKept, useAll);
+    trimBox.append(summary, track, trimTools, splitProblem, pieceList);
 
-    const trim = () => job.trim || { start: 0, end: null };
+    const trim = () => ({ start: piecesOf(job)[0].start, end: piecesOf(job).at(-1).end });
+    let beforeDrag = null; // so that dragging a handle over a split and back keeps it
+
+    function setPieces(pieces) {
+      if (!pieces.some((p) => p.keep)) pieces[0].keep = true;
+      const [first] = pieces;
+      job.pieces = pieces.length === 1 && first.start === 0 && first.end == null ? null : pieces;
+      splitProblem.classList.add("hidden");
+      if (job.status === "error") { // try again with the new parts
+        job.status = "queued";
+        job.els.status.classList.remove("err");
+        setJobStatus(job, "Queued");
+        updateControls();
+      }
+      showTrim();
+    }
+
+    function split() {
+      const at = Math.round(media.currentTime * 10) / 10;
+      const pieces = piecesOf(job).map((p) => ({ ...p }));
+      const i = pieces.findIndex((p) =>
+        at - p.start >= MIN_PART && (p.end ?? length() ?? Infinity) - at >= MIN_PART);
+      if (i < 0) { splitProblem.classList.remove("hidden"); return; }
+      pieces.splice(i + 1, 0, { ...pieces[i], start: at });
+      pieces[i].end = at;
+      setPieces(pieces);
+    }
+
+    function showPieces() {
+      const pieces = piecesOf(job);
+      const most = length();
+      const only = pieces.filter((p) => p.keep).length === 1;
+      pieceMarks.replaceChildren(...(most == null ? [] : pieces.map((p, i) => {
+        const mark = make("div", "trim-piece" + (p.keep ? "" : " out") + (i ? " split" : ""));
+        mark.style.left = `${(p.start / most) * 100}%`;
+        mark.style.width = `${((p.end ?? most) - p.start) / most * 100}%`;
+        return mark;
+      })));
+      pieceList.replaceChildren(...(pieces.length < 2 ? [] : pieces.map((p, i) => {
+        const row = make("li", p.keep ? "" : "out");
+        const keep = make("label", "replay-option");
+        const tick = make("input");
+        tick.type = "checkbox";
+        tick.checked = p.keep;
+        tick.disabled = p.keep && only;
+        tick.addEventListener("change", () => {
+          setPieces(piecesOf(job).map((q, n) => (n === i ? { ...q, keep: tick.checked } : q)));
+          pieceList.children[i].querySelector("input").focus();
+        });
+        keep.append(tick, ` Keep part ${i + 1}: ${span({ ...p, end: p.end ?? most })}`);
+        const hear = button("Play", "Play only this part", () => playPart(p.start, p.end ?? length() ?? Infinity));
+        hear.disabled = !!media.error;
+        row.append(keep, hear);
+        if (i) {
+          row.append(button("Undo split", "Put this part and the one before back together", () => {
+            const joined = piecesOf(job).map((q) => ({ ...q }));
+            joined[i - 1].end = joined[i].end;
+            joined[i - 1].keep = joined[i - 1].keep || joined[i].keep;
+            joined.splice(i, 1);
+            setPieces(joined);
+          }));
+        }
+        return row;
+      })));
+    }
 
     /* moved: the end that gives way when the two would meet */
-    function setTrim(start, end, moved) {
+    function setTrim(start, end, moved, dragging = false) {
+      const from = beforeDrag || piecesOf(job);
+      beforeDrag = dragging ? from : null;
       const most = length();
       const tenth = (n) => Math.round(n * 10) / 10;
       if (most != null) {
@@ -282,14 +403,11 @@ const Replay = (() => {
           end = Math.max(end, tenth(start + MIN_PART));
         }
       }
-      job.trim = start > 0 || end != null ? { start, end } : null;
-      if (job.status === "error") { // try again with the new part
-        job.status = "queued";
-        job.els.status.classList.remove("err");
-        setJobStatus(job, "Queued");
-        updateControls();
-      }
-      showTrim();
+      let pieces = from.filter((p) => endOf(p) > start && p.start < (end ?? Infinity)).map((p) => ({ ...p }));
+      if (!pieces.length) pieces = [{ keep: true }];
+      pieces[0].start = start;
+      pieces.at(-1).end = end;
+      setPieces(pieces);
     }
 
     function showTrim() {
@@ -310,18 +428,18 @@ const Replay = (() => {
         // Both at the far right: keep the start in reach.
         startSlider.style.zIndex = start > most / 2 ? 3 : "";
       }
-      summary.textContent = "Trim" + (job.trim
-        ? `: ${fmtTime(start)} to ${last == null ? "the end" : fmtTime(last)}` +
-          (last == null ? "" : ` (${fmtTime(last - start)} long)`)
-        : "");
-      useAll.disabled = !job.trim;
+      summary.textContent = "Trim and split" + (!job.pieces ? ""
+        : most == null ? `: keeping ${kept(job).map(span).join(", ")}`
+        : `: keeping ${fmtTime(keptBefore(job, most))} of ${fmtTime(most)}`);
+      useAll.disabled = !job.pieces;
+      showPieces();
     }
 
-    startSlider.addEventListener("input", () => setTrim(Number(startSlider.value), trim().end, "start"));
-    endSlider.addEventListener("input", () => setTrim(trim().start, Number(endSlider.value), "end"));
+    startSlider.addEventListener("input", () => setTrim(Number(startSlider.value), trim().end, "start", true));
+    endSlider.addEventListener("input", () => setTrim(trim().start, Number(endSlider.value), "end", true));
     // Let go of a handle: the player waits there, to check the spot by ear.
-    startSlider.addEventListener("change", () => { media.currentTime = trim().start; });
-    endSlider.addEventListener("change", () => { media.currentTime = Math.max(trim().start, Number(endSlider.value) - 2); });
+    startSlider.addEventListener("change", () => { beforeDrag = null; media.currentTime = trim().start; });
+    endSlider.addEventListener("change", () => { beforeDrag = null; media.currentTime = Math.max(trim().start, Number(endSlider.value) - 2); });
     startTime.addEventListener("change", () => {
       const t = parseTime(startTime.value);
       if (t == null) showTrim(); else setTrim(t, trim().end, "start");
@@ -332,6 +450,11 @@ const Replay = (() => {
     });
     media.addEventListener("timeupdate", () => {
       if (length()) playhead.style.left = `${(media.currentTime / length()) * 100}%`;
+    });
+
+    wave.addEventListener("click", (e) => {
+      const { left, width } = wave.getBoundingClientRect();
+      if (length()) media.currentTime = clamp((e.clientX - left) / width, 0, 1) * length();
     });
 
     let waveAsked = false;
@@ -423,5 +546,5 @@ const Replay = (() => {
 
   const refresh = (job) => { if (job.els.player) job.els.player.refresh(); };
 
-  return { build, edited, refresh, trimNote };
+  return { build, edited, refresh, trimNote, kept, keptBefore };
 })();
