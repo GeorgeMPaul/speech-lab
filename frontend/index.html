@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Speech Elf</title>
+<meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
+<link rel="stylesheet" href="styles.css?v=20261226b">
+
+<!-- Theme is applied before paint to avoid a flash of the wrong mode. -->
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("se-theme");
+      var theme = saved ||
+        (window.matchMedia &&
+         window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", theme);
+    } catch (e) {}
+  })();
+</script>
+
+<!-- Cursive/artsy display fonts. If offline, the browser falls back to a
+     system cursive face, so the app still works without the network. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Parisienne&family=Quicksand:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <div class="brand-text">
+        <h1>Speech&nbsp;Elf</h1>
+        <p class="masthead-ipa">/spiːtʃ ɛlf/ · a little magic for every voice</p>
+      </div>
+    </div>
+
+    <div class="masthead-controls">
+      <button id="theme-toggle" class="theme-toggle" type="button"
+              aria-label="Toggle light and dark mode" title="Toggle theme">
+        <span class="theme-icon theme-icon-sun" aria-hidden="true">☀</span>
+        <span class="theme-icon theme-icon-moon" aria-hidden="true">☾</span>
+      </button>
+      <a id="people-link" class="theme-toggle people-link hidden" href="/people.html"
+         title="Approve accounts and resets">People</a>
+      <button id="logout-btn" class="theme-toggle logout-btn hidden" type="button"
+              aria-label="Sign out" title="Sign out">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+          <polyline points="16 17 21 12 16 7"/>
+          <line x1="21" y1="12" x2="9" y2="12"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <svg class="wave" viewBox="0 0 800 40" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 20 Q 20 4, 40 20 T 80 20 Q 95 34, 110 20 T 150 20 Q 165 2, 180 20 T 220 20
+             Q 240 38, 260 20 T 300 20 Q 315 8, 330 20 T 370 20 Q 390 34, 410 20 T 450 20
+             Q 465 4, 480 20 T 520 20 Q 540 36, 560 20 T 600 20 Q 615 6, 630 20 T 670 20
+             Q 690 32, 710 20 T 750 20 Q 770 10, 800 20"
+          fill="none" stroke="currentColor" stroke-width="1.5"/>
+  </svg>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" role="tab" aria-selected="true" data-tab="transcribe">
+    Transcribe
+    <small>/trænˈskraɪb/</small>
+  </button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="ipa">
+    IPA
+    <small>/aɪ piː ˈeɪ/</small>
+  </button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="morph">
+    Morphology
+    <small>/mɔːˈfɒlədʒi/</small>
+  </button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="ocr">
+    OCR
+    <small>/əʊ siː ˈɑː/</small>
+  </button>
+</nav>
+
+<main>
+
+<!-- ============ TAB 1: TRANSCRIBE ============ -->
+<section id="panel-transcribe" class="panel active" role="tabpanel">
+
+  <div class="controls-row">
+    <label class="field">
+      <span class="field-label">Audio language</span>
+      <select id="tr-language">
+        <option value="auto" selected>Auto</option>
+        <option value="ta">Tamil</option>
+        <option value="en">English</option>
+        <option value="mix">Tamil + English (mixed)</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Accuracy model</span>
+      <select id="tr-model">
+        <option value="auto" selected>Auto</option>
+        <option value="small">Whisper small · fastest</option>
+        <option value="medium">Whisper medium · balanced</option>
+        <option value="large">Whisper large-v3 · most accurate Whisper</option>
+        <option value="whisper-tamil">Tamil Whisper large-v2 · Tamil only</option>
+        <option value="indic-conformer">IndicConformer 600M · Tamil only</option>
+        <option value="indic-transcribe">Indic-Transcribe core · Tamil or English</option>
+      </select>
+    </label>
+
+    <label class="field grow">
+      <span class="field-label">SPELLING KEY <span class="field-hint">Optional · Write terms used in audio</span></span>
+      <input type="text" id="tr-hotwords" placeholder="e.g. Meera, apraxia, articulation, Arun">
+    </label>
+  </div>
+
+  <div id="dropzone" class="dropzone" tabindex="0">
+    <input type="file" id="file-input" multiple accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.opus,.wma,.amr,.mp4,.webm,.mov,.mkv,.avi,.m4v,.3gp,.wmv,.mpeg,.mpg,.flv,.ts" hidden>
+    <p class="dz-title">Drop audio or video files here, or click to choose</p>
+    <p class="dz-hint">Many at once · audio (MP3, WAV, M4A, OGG, FLAC…) or video (MP4, MOV, MKV…) — audio is extracted from video</p>
+    <p id="dz-file" class="dz-file"></p>
+  </div>
+
+  <div class="actions">
+    <button id="btn-transcribe" class="btn primary" disabled>Transcribe all</button>
+    <button id="btn-download-all" class="btn hidden">Download all (.zip)</button>
+    <button id="btn-clear" class="btn ghost hidden">Clear all</button>
+    <span id="tr-status" class="status" role="status"></span>
+  </div>
+
+  <div id="jobs"></div>
+
+</section>
+
+<!-- ============ TAB 2: TEXT → IPA ============ -->
+<section id="panel-ipa" class="panel" role="tabpanel">
+
+  <div class="controls-row">
+    <label class="field">
+      <span class="field-label">Text language</span>
+      <select id="ipa-language">
+        <option value="auto" selected>Auto</option>
+        <option value="ta">Tamil</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="field block">
+    <div class="field-head">
+      <div class="dict-inline">
+        <span id="dict-ipa-status" class="status" role="status"></span>
+        <button id="dict-ipa-btn" class="mic-btn" type="button"
+                aria-label="Start dictation" title="Dictate">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"/>
+            <path d="M5 10v1a7 7 0 0 0 14 0v-1"/>
+            <line x1="12" y1="18" x2="12" y2="22"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <textarea id="ipa-input" spellcheck="false" aria-label="Text to convert to IPA"
+      placeholder="Type, paste or dictate text in English or Tamil — e.g. வணக்கம், or: She sells seashells."></textarea>
+  </div>
+
+  <div class="actions">
+    <button id="btn-ipa" class="btn primary">Convert to IPA</button>
+    <span id="ipa-status" class="status" role="status"></span>
+  </div>
+
+  <div id="ipa-result" class="result hidden">
+    <div class="result-head">
+      <h2>IPA <span id="ipa-meta" class="meta"></span></h2>
+      <div class="result-actions">
+        <button id="btn-copy-ipa" class="btn ghost">Copy</button>
+        <button id="btn-download-ipa" class="btn">Download .txt</button>
+      </div>
+    </div>
+    <pre id="ipa-output" class="ipa-block"></pre>
+
+    <div id="ipa-tanglish-wrap" class="tanglish-block hidden">
+      <h3 class="words-title">Tanglish <span class="meta">Tamil in English letters</span></h3>
+      <p id="ipa-tanglish" class="tanglish-text"></p>
+    </div>
+
+    <h3 class="words-title">Word by word</h3>
+    <div id="ipa-words" class="word-grid"></div>
+  </div>
+
+</section>
+
+<!-- ============ TAB 3: MORPHOLOGY ============ -->
+<section id="panel-morph" class="panel" role="tabpanel">
+
+  <div class="controls-row">
+    <label class="field">
+      <span class="field-label">Text language</span>
+      <select id="morph-language">
+        <option value="auto" selected>Auto</option>
+        <option value="ta">Tamil</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+
+    <label class="field" id="morph-engine-field">
+      <span class="field-label">Tamil engine</span>
+      <select id="morph-engine">
+        <option value="stanza" selected>Stanza</option>
+        <option value="thamizhi">ThamizhiMorph</option>
+      </select>
+    </label>
+  </div>
+
+
+  <div class="field block">
+    <div class="field-head">
+      <div class="dict-inline">
+        <span id="dict-morph-status" class="status" role="status"></span>
+        <button id="dict-morph-btn" class="mic-btn" type="button"
+                aria-label="Start dictation" title="Dictate">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"/>
+            <path d="M5 10v1a7 7 0 0 0 14 0v-1"/>
+            <line x1="12" y1="18" x2="12" y2="22"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <textarea id="morph-input" spellcheck="false" aria-label="Transcript text to analyze"
+      placeholder="Type, paste or dictate a transcript in English or Tamil — e.g. அவன் பள்ளிக்கு போனான், or: She walked to school. The dog barks."></textarea>
+  </div>
+
+  <div class="actions">
+    <button id="btn-morph" class="btn primary">Analyze morphology</button>
+    <span id="morph-status" class="status" role="status"></span>
+  </div>
+
+  <div id="morph-result" class="result hidden">
+    <div class="result-head">
+      <h2>Analysis <span id="morph-meta" class="meta"></span></h2>
+      <div class="result-actions">
+        <button id="btn-copy-morph" class="btn ghost">Copy report</button>
+        <button id="btn-download-morph" class="btn">Download .txt</button>
+      </div>
+    </div>
+
+    <h3 class="words-title">Summary <span class="meta">SALT-style measures</span></h3>
+    <div id="morph-summary" class="morph-summary"></div>
+
+    <h3 class="words-title">Utterances</h3>
+    <div id="morph-utterances"></div>
+  </div>
+
+</section>
+
+<!-- ============ TAB 4: OCR ============ -->
+<section id="panel-ocr" class="panel" role="tabpanel">
+
+  <div id="ocr-engine-warning" class="notice hidden"></div>
+
+  <!-- ---- Presets ---- -->
+  <div class="preset-row">
+    <span class="field-label">Preset</span>
+    <div id="ocr-presets" class="preset-chips" role="group"
+         aria-label="OCR presets"></div>
+    <p id="ocr-preset-hint" class="preset-hint"></p>
+  </div>
+
+  <!-- ---- Core settings ---- -->
+  <div class="controls-row">
+    <label class="field">
+      <span class="field-label">Engine</span>
+      <select id="ocr-engine">
+        <option value="auto" selected>Auto · best available</option>
+        <option value="tesseract">Tesseract · fast, printed text</option>
+        <option value="easyocr">EasyOCR · photos, messy scans</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Document handling</span>
+      <select id="ocr-mode">
+        <option value="auto" selected>Auto · text layer where it exists</option>
+        <option value="ocr">Force OCR · treat every page as a scan</option>
+        <option value="text">Text layer only · never OCR</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Resolution
+        <span class="field-hint">Higher = slower</span></span>
+      <select id="ocr-dpi">
+        <option value="150">150 DPI · draft</option>
+        <option value="300" selected>300 DPI · standard</option>
+        <option value="400">400 DPI · small print</option>
+        <option value="600">600 DPI · very fine print</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Pages
+        <span class="field-hint">Blank = all</span></span>
+      <input type="text" id="ocr-pages" placeholder="e.g. 1-3,7 or 2-">
+    </label>
+  </div>
+
+  <div class="controls-row">
+    <div class="field grow">
+      <span class="field-label">Languages
+        <span class="field-hint">Pick every language present in the document</span></span>
+      <div id="ocr-languages" class="chip-group" role="group"
+           aria-label="OCR languages"></div>
+    </div>
+  </div>
+
+  <!-- ---- Image preprocessing ---- -->
+  <div class="settings-box">
+    <p class="settings-title">Image cleanup
+      <span class="meta">Applied before OCR — only affects scanned pages</span></p>
+    <div id="ocr-preprocess" class="toggle-grid">
+      <label class="toggle"><input type="checkbox" id="ocr-grayscale" checked>
+        <span><strong>Grayscale</strong><em>Drop colour — usually helps</em></span></label>
+      <label class="toggle"><input type="checkbox" id="ocr-deskew" checked>
+        <span><strong>Deskew</strong><em>Straighten a tilted scan</em></span></label>
+      <label class="toggle"><input type="checkbox" id="ocr-denoise">
+        <span><strong>Denoise</strong><em>Remove speckle and grain</em></span></label>
+      <label class="toggle"><input type="checkbox" id="ocr-binarize">
+        <span><strong>Binarize</strong><em>Pure black &amp; white (Otsu)</em></span></label>
+      <label class="toggle"><input type="checkbox" id="ocr-sharpen">
+        <span><strong>Sharpen</strong><em>Crisp up blurry edges</em></span></label>
+      <label class="toggle"><input type="checkbox" id="ocr-invert">
+        <span><strong>Invert</strong><em>For white text on dark paper</em></span></label>
+    </div>
+    <label class="field slider-field">
+      <span class="field-label">Contrast
+        <span id="ocr-contrast-val" class="field-hint">1.0×</span></span>
+      <input type="range" id="ocr-contrast" min="0.5" max="3" step="0.1" value="1">
+    </label>
+  </div>
+
+  <!-- ---- Advanced ---- -->
+  <details class="settings-box advanced">
+    <summary>Advanced <span class="meta">Tesseract tuning &amp; output</span></summary>
+    <div class="controls-row">
+      <label class="field">
+        <span class="field-label">Page segmentation (PSM)</span>
+        <select id="ocr-psm"></select>
+      </label>
+      <label class="field">
+        <span class="field-label">Engine mode (OEM)</span>
+        <select id="ocr-oem"></select>
+      </label>
+      <label class="field">
+        <span class="field-label">Min confidence
+          <span id="ocr-minconf-val" class="field-hint">0%</span></span>
+        <input type="range" id="ocr-minconf" min="0" max="95" step="5" value="0">
+      </label>
+      <label class="field grow">
+        <span class="field-label">Character whitelist
+          <span class="field-hint">Optional · only these characters</span></span>
+        <input type="text" id="ocr-whitelist" placeholder="e.g. 0123456789-/">
+      </label>
+    </div>
+    <div class="toggle-grid">
+      <label class="toggle"><input type="checkbox" id="ocr-images" checked>
+        <span><strong>Page previews</strong><em>Show the image with OCR boxes drawn on it</em></span></label>
+      <label class="toggle"><input type="checkbox" id="ocr-hocr">
+        <span><strong>hOCR output</strong><em>Include hOCR XML in the result</em></span></label>
+    </div>
+  </details>
+
+  <!-- ---- Upload ---- -->
+  <div id="ocr-dropzone" class="dropzone" tabindex="0">
+    <input type="file" id="ocr-file-input" multiple
+           accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.gif,.webp,image/*,application/pdf" hidden>
+    <p class="dz-title">Drop documents here, or click to choose</p>
+    <p class="dz-hint">PDFs (digital or scanned) and images — PNG, JPG, TIFF, BMP, WEBP. Many at once.</p>
+    <p id="ocr-dz-file" class="dz-file"></p>
+  </div>
+
+  <div class="actions">
+    <button id="btn-ocr" class="btn primary" disabled>Run OCR</button>
+    <button id="btn-ocr-clear" class="btn ghost hidden">Clear all</button>
+    <span id="ocr-status" class="status" role="status"></span>
+  </div>
+
+  <div id="ocr-jobs"></div>
+
+</section>
+
+</main>
+
+<footer>
+  <p>We value patient confidentiality — We never share or store your audio or text data.</p>
+  <p class="footnote">for L.P</p>
+</footer>
+
+<script src="vault.js?v=20261226b"></script>
+<script src="app.js?v=20261226b"></script>
+<script src="ocr.js?v=20260731a"></script>
+</body>
+</html>

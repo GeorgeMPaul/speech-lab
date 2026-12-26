@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign in · Speech Elf</title>
+<meta name="description" content="Sign in to Speech Elf.">
+<link rel="stylesheet" href="styles.css?v=20261226b">
+
+<!-- Theme is applied before paint to avoid a flash of the wrong mode. -->
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("se-theme");
+      var theme = saved ||
+        (window.matchMedia &&
+         window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", theme);
+    } catch (e) {}
+  })();
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Parisienne&family=Quicksand:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+</head>
+<body>
+
+<div class="login-wrap">
+  <form class="login-card" id="login-form" method="post" action="/login.html" autocomplete="on">
+    <div class="login-brand">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <h1>Speech&nbsp;Elf</h1>
+      <p>/spiːtʃ ɛlf/ · a little magic for every voice</p>
+    </div>
+
+    <label class="field">
+      <span class="field-label">Username</span>
+      <input type="text" id="login-username" name="username"
+             autocomplete="username" autocapitalize="off" autocorrect="off"
+             required autofocus>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Password</span>
+      <input type="password" id="login-password" name="password"
+             autocomplete="current-password" maxlength="128" required>
+    </label>
+
+    <label class="field">
+      <span class="field-label">6-digit code from your authenticator app</span>
+      <input type="text" id="login-code" name="code" inputmode="numeric"
+             autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7"
+             title="The 6 digits your authenticator app shows" required>
+    </label>
+
+    <button type="submit" class="btn primary" id="login-btn">Sign in</button>
+    <p class="login-error" id="login-error" role="alert"></p>
+    <p class="login-links">
+      <a href="/account.html">Create an account</a>
+      <a href="/account.html?reset=1">Forgot password or lost phone</a>
+    </p>
+  </form>
+
+  <!-- First sign-in: the recovery key, shown once. -->
+  <form class="login-card hidden" id="key-new">
+    <h2>Save your recovery key</h2>
+    <p>Your saved recordings and transcripts are locked so that only you can open
+       them. If you ever reset your password, this key is the only way to get the
+       old ones back. Nobody else has it, and it is shown only once.</p>
+    <p class="login-secret" id="recovery-key"></p>
+    <p>Write it down or keep it in a password manager, away from this computer.</p>
+    <label class="login-check"><input type="checkbox" required> I have saved it</label>
+    <button type="submit" class="btn primary">Continue</button>
+  </form>
+
+  <!-- Sign-in after a reset. -->
+  <form class="login-card hidden" id="key-ask">
+    <h2>Open your earlier transcripts</h2>
+    <p>Your password was reset. To open what you saved before, enter your recovery key.</p>
+    <label class="field">
+      <span class="field-label">Recovery key</span>
+      <input type="text" id="recovery-typed" autocomplete="off" autocapitalize="characters"
+             spellcheck="false" maxlength="80" required>
+    </label>
+    <button type="submit" class="btn primary">Open them</button>
+    <p class="login-error" id="recovery-error" role="alert"></p>
+    <p class="login-links"><button type="button" class="link" id="recovery-lost">I don't have the key</button></p>
+  </form>
+
+  <p class="login-foot">We value patient confidentiality — audio and text stay private.</p>
+</div>
+
+<script src="vault.js?v=20261226b"></script>
+<script>
+  const form = document.getElementById("login-form");
+  const errEl = document.getElementById("login-error");
+  const btn = document.getElementById("login-btn");
+
+  // Whoever used this browser last: their saved copies stay locked from here on.
+  try { Vault.lock().catch(() => {}); } catch {}
+
+  const show = (id) => {
+    for (const f of document.querySelectorAll(".login-card")) {
+      f.classList.toggle("hidden", f.id !== id);
+    }
+    return document.getElementById(id);
+  };
+
+  async function saveVault(vault) {
+    const res = await fetch("/api/vault", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(vault),
+    });
+    if (!res.ok) throw new Error("The key could not be saved.");
+  }
+
+  // Unlock this person's saved copies, asking for what is needed first.
+  async function openVault(username, password, vault) {
+    if (vault === undefined) return; // an older server
+    if (vault && await Vault.unlock(username, password, vault)) return;
+    if (vault && await askForKey(username, password, vault)) return;
+    const made = await Vault.create(username, password);
+    document.getElementById("recovery-key").textContent = made.recoveryKey;
+    const page = show("key-new");
+    await new Promise((done) => page.addEventListener("submit", (e) => {
+      e.preventDefault();
+      done();
+    }, { once: true }));
+    await saveVault(made.vault);
+    await made.hold();
+  }
+
+  // true once opened; false if the person gives up their earlier copies.
+  function askForKey(username, password, vault) {
+    const page = show("key-ask");
+    const err = document.getElementById("recovery-error");
+    return new Promise((done, fail) => {
+      page.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        err.textContent = "Checking…";
+        try {
+          const updated = await Vault.recover(
+            username, document.getElementById("recovery-typed").value, password, vault);
+          if (!updated) {
+            err.textContent = "That key doesn't fit. Check each letter and number.";
+            return;
+          }
+          await saveVault(updated);
+          done(true);
+        } catch (x) { fail(x); }
+      });
+      document.getElementById("recovery-lost").addEventListener("click", () => {
+        if (confirm("Without the key, your earlier saved recordings and transcripts can " +
+                    "never be opened again.\n\nGive them up and start with a new key?")) done(false);
+      });
+    });
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errEl.textContent = "";
+    btn.disabled = true;
+    btn.textContent = "Signing in…";
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("login-username").value.trim(),
+          password: document.getElementById("login-password").value,
+          code: document.getElementById("login-code").value,
+        }),
+      });
+      if (res.ok) {
+        const { username, vault } = await res.json();
+        const password = document.getElementById("login-password").value;
+        form.reset();
+        // Without its key the app still works, but doesn't keep copies.
+        try { await openVault(username, password, vault); } catch {}
+        window.location.href = "/";
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      errEl.textContent = typeof data.detail === "string"
+        ? data.detail : "Wrong username, password or code.";
+      document.getElementById("login-code").value = "";
+    } catch {
+      errEl.textContent = "Could not reach the server. Is it running?";
+    }
+    btn.disabled = false;
+    btn.textContent = "Sign in";
+  });
+</script>
+</body>
+</html>

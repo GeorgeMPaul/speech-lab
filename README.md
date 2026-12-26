@@ -1,0 +1,327 @@
+# Speech Elf
+
+A private web app for a speech therapist. Runs on your own computer (Windows or
+Mac), with a personal login for each user. Four tools:
+
+1. **Transcribe** — upload one or many audio files (Tamil or English) at once.
+   Each file is transcribed in turn, its transcript streaming in live, and each
+   gets its own editable, downloadable text. **Pick the accuracy model per file**
+   (small / medium / large; Auto uses large for Tamil, medium for English).
+   Tamil results also come with a **Tanglish** (Tamil written in English letters)
+   version. Download individually or all together as a `.zip`. Powered by
+   [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running locally.
+2. **Text to IPA** — convert English or Tamil text to the International Phonetic
+   Alphabet, with a word-by-word breakdown (plus Tanglish for Tamil). Powered by
+   [phonemizer](https://github.com/bootphon/phonemizer) + espeak-ng, fully offline.
+3. **Morphology** — SALT-style morphological analysis of a transcript (English
+   or Tamil). The text is split into utterances (speaker labels like `C:` are
+   recognised); each word gets its part of speech, lemma, tense and
+   morphological features, with per-utterance **noun and verb counts** and a
+   summary report (utterances, total words, MLU in words/morphemes,
+   type–token ratio, noun:verb ratio, tense distribution). English uses
+   [spaCy](https://spacy.io); Tamil uses either
+   [Stanza](https://stanfordnlp.github.io/stanza/) (default, no extra install)
+   or [ThamizhiMorph](https://github.com/sarves/thamizhi-morph) FSTs
+   (more detailed morpheme analysis — needs [Foma](https://fomafst.github.io/)'s
+   `flookup` on PATH, or set `THAMIZHI_FLOOKUP`; the FST models download
+   automatically on first use). Language models download once on first
+   analysis, then everything runs offline.
+4. **OCR** — pull the text out of uploaded documents, whether they're *digital*
+   PDFs (with a real text layer) or *scanned* pages and photos. Every page is
+   classified: digital pages are read straight from the embedded text layer
+   (perfect, instant) via [PyMuPDF](https://pymupdf.readthedocs.io), scans are
+   rendered, cleaned up and OCR'd. **Two engines, switchable in the UI** —
+   [Tesseract](https://github.com/tesseract-ocr/tesseract) (fast, best on
+   printed text, gives word-level confidence) and
+   [EasyOCR](https://github.com/JaidedAI/EasyOCR) (better on photos and messy
+   scans). Everything is configurable from the page: languages, engine, DPI,
+   page range, image cleanup (deskew / denoise / contrast / binarize /
+   sharpen / invert), plus one-click presets (Clean scan · Photo · Dense text ·
+   Faint/handwriting). Results carry the **full OCR record** — per-page text,
+   block/line/word geometry, per-word confidence, skew and rotation angles,
+   detected script and orientation, confidence histograms and low-confidence
+   word lists — viewable as text, a page-by-page breakdown, a sortable word
+   table, a **box overlay drawn on the page image**, or raw JSON. Download as
+   `.txt`, `.json`, or a **searchable PDF** with an invisible text layer.
+
+The **Text to IPA** and **Morphology** tabs also support **live dictation**:
+pick the language, press the mic button and speak — short clips are cut at
+natural pauses and transcribed by this server's own Whisper models, so the
+text appears as you talk and nothing leaves the machine. Works in any browser.
+Set `DICTATION_MODEL=small|medium|large` to trade speed for accuracy
+(default `small`).
+
+The interface is themeable (light / dark) with a calm, artsy "voice clinic" look.
+
+**Privacy:** audio, text and documents are processed only on this machine. No
+cloud APIs, no API keys, no recurring cost. Internet is needed once to install
+dependencies and download the Whisper model — and afterwards only if you use
+the app from another device. (Pages also load their lettering from Google Fonts.)
+
+---
+
+## Quick start (Windows)
+
+1. Install [Python 3.11+](https://www.python.org/downloads/) — tick **"Add Python to PATH"** during install.
+2. Install [eSpeak NG for Windows](https://github.com/espeak-ng/espeak-ng/releases) — download the `.msi` installer and accept defaults.
+3. *(For the OCR tab)* Install [Tesseract for Windows](https://github.com/UB-Mannheim/tesseract/wiki) — see below.
+4. Double-click **`run.bat`**.
+
+First run installs dependencies; the first transcription downloads the Whisper
+model. It also asks for a password and an authenticator app for each account.
+The app opens at <http://localhost:8000>, on this computer only.
+
+## Quick start (Mac)
+
+```bash
+brew install espeak-ng
+brew install tesseract tesseract-lang   # OCR tab (tesseract-lang adds Tamil etc.)
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r backend/requirements.txt
+python backend/auth.py setup            # password + authenticator app
+cd backend && uvicorn main:app --host 127.0.0.1 --port 8000
+# app at http://localhost:8000
+```
+
+## Setting up OCR
+
+The OCR tab works with either engine — install one, or both and switch between
+them in the UI. The tab tells you exactly what's missing and how to fix it, so
+you can also just open it and read the notice.
+
+**Tesseract** (recommended — fast, word-level confidence, searchable-PDF export)
+
+- **Windows:** run the [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki).
+  On the *Additional language data* screen, tick every language you'll scan
+  (**Tamil** and **English** at minimum). The installer does **not** add
+  Tesseract to `PATH`, so set the path in `config.env`:
+  `TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe`
+- **Mac:** `brew install tesseract tesseract-lang`
+- Adding a language later: drop its `.traineddata` file into the `tessdata`
+  folder (get them from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best)).
+
+**EasyOCR** (better on phone photos, curved or low-contrast text)
+
+- `pip install easyocr` — no system install. It reuses the PyTorch that Stanza
+  already pulls in, and downloads a detector + recogniser model the first time
+  you use each language, then runs offline. Slower than Tesseract on CPU.
+
+Optional: `pip install opencv-python-headless` gives better denoising and a
+faster Otsu threshold. Without it, Pillow + NumPy do the same jobs slightly
+more slowly.
+
+**Which settings to use.** Start from a preset:
+
+| Preset | Use it for |
+|---|---|
+| **Clean scan** | Flatbed scans of printed pages. Tesseract, 300 DPI, deskew + binarize. |
+| **Photo / phone camera** | Photographed pages — uneven light, slight angle. EasyOCR, denoise, extra contrast. |
+| **Dense text** | Small print, journals, multi-column reports. 400 DPI, automatic layout analysis. |
+| **Faint / handwriting-ish** | Pale photocopies, forms, block handwriting. Slowest, most aggressive cleanup. |
+
+Then tweak anything: **Document handling** decides whether an existing PDF text
+layer is trusted (`Auto`), ignored (`Force OCR` — useful when a PDF has a bad
+OCR layer already baked in), or used exclusively (`Text layer only` — instant,
+never runs OCR). Under **Advanced**, `PSM` controls how the page is segmented
+(6 = one uniform block, 11 = sparse/scattered text), and **Min confidence**
+drops words the engine isn't sure about.
+
+## Configuration — `config.env`
+
+Loaded automatically by `run.bat`. Key settings:
+
+- `WHISPER_MODEL` — model used when "Auto" is chosen: `small` | `medium` | `large`.
+- `WARMUP_MODEL` — pre-load a model at startup so the first transcription
+  isn't a slow cold start (important behind Cloudflare, which times out a
+  silent origin after ~100s).
+- `THAMIZHI_FLOOKUP` — path to Foma's `flookup` for the ThamizhiMorph engine.
+- `TESSERACT_CMD` — path to `tesseract.exe` (needed on Windows; the installer
+  doesn't add it to `PATH`).
+- `OCR_ENGINE` — what "Auto" resolves to: `auto` | `tesseract` | `easyocr`.
+- `OCR_DPI` — default render resolution for scanned pages (the UI overrides it).
+- `OCR_MAX_PAGES` / `OCR_MAX_PIXELS` / `MAX_OCR_MB` — safety limits.
+- `EASYOCR_MODEL_DIR` — where EasyOCR caches its downloaded models.
+
+## Using it from another device
+
+`run.bat` keeps Speech Elf on this computer only.
+
+**Private network (Tailscale), for real work.** Traffic is encrypted from the
+person's device to this computer, so no company in between can read it.
+
+Address (yours will differ): <https://your-computer.your-tailnet.ts.net>. It works whenever Tailscale
+and `run.bat` are both running.
+
+- **Let someone in:** [Tailscale machines](https://console.tailscale.com/admin/machines) →
+  the menu beside this computer → **Share** → enter their email. They install Tailscale
+  and accept. Then they create a Speech Elf account, which you approve.
+- **Let them reach Speech Elf only**, not other ports on this computer: set that in the
+  Tailscale access rules (`autogroup:shared`, `tcp:443`).
+- **Take access away:** the same **Share** window → **Revoke invite**, and
+  `auth.py remove <name>`.
+- **Check it is private:** `tailscale serve status` must say `tailnet only`. If it says
+  `Funnel on`, it is open to the internet; `tailscale serve --bg 8000` makes it private.
+
+**Public link (Cloudflare), for demos without patient data.** Start `run.bat`, then
+`run-public-demo.bat`. Cloudflare decrypts the traffic on its servers, so it could
+technically see audio and transcripts sent through the link.
+
+## User accounts
+
+Nothing works without signing in: every page, upload and result needs it, on
+this computer as well as through the public link. The first account is made when
+`run.bat` starts, and that person approves everyone else.
+
+- **New person:** they choose **Create an account** on the sign-in page, pick a
+  password and link an authenticator app (Google Authenticator, Microsoft
+  Authenticator, ...). They get an approval code.
+- **Forgotten password or lost phone:** the same, through **Forgot password or lost
+  phone**. The old login keeps working until the reset is approved.
+- **Approving:** open **People** at the top of the app. It shows how many requests
+  are waiting; there are no emails. Speak to the person, type the code they give
+  you, and approve. The code proves the request is really theirs.
+- **If the approver is locked out:** run `add` with their name on this computer.
+
+```
+.venv\Scripts\python backend\auth.py add meera      # add or reset someone right here
+.venv\Scripts\python backend\auth.py list
+.venv\Scripts\python backend\auth.py remove meera
+```
+
+How it works:
+
+- Passwords: at least 12 characters, stored only as salted PBKDF2-SHA256 hashes
+  (600,000 rounds). The authenticator keys in `users.json` have to be readable by
+  the app, so protect that file like a password.
+- Each authenticator code works once.
+- After 5 wrong tries on an account there is a wait of 1 minute, doubling to 15.
+  Tries through the public link and on this computer are counted separately.
+- You are signed out after 60 minutes without use, after 12 hours in any case,
+  and whenever the server restarts.
+- **Only the uploader has their files.** The server keeps no recordings or
+  transcripts: an upload is on this computer's disk only while it is processed.
+  Saved copies are in the uploader's own browser, encrypted. Each person gets a
+  recovery key at their first sign-in, shown once. After a password reset, only
+  that key opens their earlier copies; nobody else, the approver included, can.
+  Without it they are lost. Saved copies don't move between browsers.
+- This means no routine access for whoever runs the computer, not that access is
+  impossible: a file has to be readable here while it is being transcribed.
+- `logs/login.log` records sign-ins, failures and blocks with time and address.
+
+---
+
+## Choosing a Whisper model
+
+Set via `WHISPER_MODEL` in `config.env`.
+
+| Model    | Download | RAM needed | Tamil quality | Speed on CPU         |
+|----------|----------|------------|---------------|----------------------|
+| `small`  | ~480 MB  | ~2 GB      | Good          | ~1× realtime         |
+| `medium` | ~1.5 GB  | ~4 GB      | Very good     | Slower (~3× audio length) |
+| `large`  | ~3 GB    | ~8 GB      | Best          | Slowest              |
+
+**Recommendation:** `large` for Tamil accuracy if the machine has 8 GB+ RAM;
+otherwise `medium`.
+
+### Tamil and Indic models
+
+Three more local models are in the same **Accuracy model** list. A model that
+isn't on this computer is greyed out. "Auto" still means Whisper.
+
+| Model | Languages | Licence | Folder in `backend/models/` |
+|---|---|---|---|
+| Tamil Whisper ([vasista22/whisper-tamil-large-v2](https://huggingface.co/vasista22/whisper-tamil-large-v2)) | Tamil | Apache 2.0 | `whisper-tamil-large-v2` |
+| IndicConformer ([ai4bharat/indic-conformer-600m-multilingual](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual)) | Tamil (as set up here) | MIT | `indic-conformer-600m` |
+| Indic-Transcribe ([bodhan-ai/indic-transcribe-core](https://huggingface.co/bodhan-ai/indic-transcribe-core)) | Tamil, English | Indic Open Model License v1.0 | `indic-transcribe-core` |
+
+- IndicConformer and Indic-Transcribe ignore the **Spelling key**.
+- Indic-Transcribe's licence needs the makers' permission to host it for other
+  people, unless you're a nonprofit, government or academic user.
+
+Versions used, for citing or downloading again (the last two need `hf auth login`
+and their terms accepted):
+
+```
+vasista22/whisper-tamil-large-v2               3a873037a83df3ef2f62cc40ea38f6568db194d9
+ai4bharat/indic-conformer-600m-multilingual    2a77d305038dfc502fd9464e7d028b90381976cb
+bodhan-ai/indic-transcribe-core                fbc3f7fa0c35b68b5a1ee08f5dfd7c4d8099b0f0
+```
+
+`hf download <model> --revision <version> --local-dir backend/models/<folder>`
+fetches the last two as they are. Tamil Whisper must also be converted, in a
+separate environment with `transformers<5`, `torch` and `ctranslate2`. Its
+download has no `tokenizer.json`; save one there first with
+`WhisperTokenizerFast.from_pretrained(folder).backend_tokenizer.save(...)`:
+
+```
+ct2-transformers-converter --model <download folder> --output_dir backend/models/whisper-tamil-large-v2 --copy_files tokenizer.json preprocessor_config.json --quantization float16
+```
+
+### Comparing the models
+
+```
+cd backend
+..\.venv\Scripts\python compare_models.py run "C:\path\recording.mp4"
+```
+
+This writes `comparison/comparison.html` with every model's output side by side,
+speed and memory. Network access is blocked while the models run. For error
+rates, save a hand-checked transcript as `comparison/reference/<recording>.txt`
+and run `compare_models.py report`. The folder holds full transcripts, so
+protect it like the recordings. Git ignores it.
+
+---
+
+## Project structure
+
+```
+speech-lab/
+├── backend/
+│   ├── main.py            # FastAPI app + session auth + static file serving
+│   ├── auth.py            # user accounts (users.json), two-step login, sessions + CLI
+│   ├── transcription.py   # faster-whisper wrapper (lazy-loaded models)
+│   ├── ipa.py             # phonemizer/espeak-ng wrapper, Tamil auto-detect
+│   ├── tanglish.py        # Tamil → Tanglish romanization
+│   ├── morphology.py      # SALT-style analysis (spaCy / Stanza)
+│   ├── thamizhi.py        # ThamizhiMorph FST engine
+│   └── requirements.txt
+├── frontend/
+│   ├── index.html         # three-tab UI, no build step
+│   ├── login.html         # sign-in page
+│   ├── account.html       # ask for an account or a reset
+│   ├── people.html        # approve requests
+│   ├── vault.js           # encrypts each person's saved copies in the browser
+│   ├── styles.css
+│   └── app.js
+├── config.env             # model and path settings (not committed)
+├── run.bat                # Windows launcher (this computer only)
+└── run-public-demo.bat    # public Cloudflare link, demos only
+```
+
+## API
+
+| Method | Path              | Body                                  | Returns |
+|--------|-------------------|---------------------------------------|---------|
+| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords` | NDJSON stream → `{language, duration, text, segments[]}` |
+| POST   | `/api/dictate`    | multipart: `file` (short mic clip), `language`, `hotwords` | `{text, language, tanglish}` |
+| POST   | `/api/ipa`        | JSON: `{text, language}` (auto/ta/en) | `{language, ipa, words[]}` |
+| POST   | `/api/morphology` | JSON: `{text, language, tamil_engine}` (auto/ta/en · stanza/thamizhi) | `{language, engine, utterances[], summary}` |
+| POST   | `/api/login`      | JSON: `{username, password, code}`    | session cookie |
+| POST   | `/api/logout`     | —                                     | clears session |
+| GET    | `/api/me`         | —                                     | current user |
+| GET    | `/api/health`     | —                                     | model status |
+
+## Notes & limits
+
+- Supported uploads: audio (MP3, WAV, M4A, OGG, FLAC, AAC…) and video (MP4,
+  MOV, MKV…) — the audio track is extracted automatically (PyAV, no ffmpeg
+  install needed). Max upload 200 MB (`MAX_UPLOAD_MB`).
+- The first transcription after starting the server is slower (model loads
+  into memory once) — use `WARMUP_MODEL` to avoid this.
+- Long silences are skipped automatically (VAD filter), which speeds up
+  therapy-session recordings considerably.
+- Tamil IPA comes from espeak-ng's Tamil rules. Tamil script is largely
+  phonetic, so quality is good, but exact narrow transcription of dialectal
+  variation isn't captured — fine for therapy worksheet use.
+- The server binds to `127.0.0.1` (this computer only); the Cloudflare tunnel
+  is for demos only. See "Using it from another device".

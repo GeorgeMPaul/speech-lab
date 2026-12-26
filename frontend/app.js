@@ -1,0 +1,1279 @@
+/* Speech Elf — frontend logic (no build step, no dependencies). */
+
+const $ = (id) => document.getElementById(id);
+const API = ""; // same origin
+
+/* ---------------- Theme (light / dark) ---------------- */
+
+const themeToggle = $("theme-toggle");
+if (themeToggle) {
+  themeToggle.addEventListener("click", () => {
+    const root = document.documentElement;
+    const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("se-theme", next); } catch {}
+  });
+}
+
+/* ---------------- Login session ---------------- */
+
+// Who this page belongs to, and the key to their saved copies (see vault.js).
+let me = null;
+let vaultKey = null;
+
+// When the session ends, cover the page rather than leave it: the transcript
+// on screen isn't lost, and the next person at this computer can't read it.
+function showSignedOut() {
+  if ($("signed-out")) return;
+  const cover = document.createElement("div");
+  cover.id = "signed-out";
+  cover.setAttribute("role", "alert");
+  cover.style.cssText = "position:fixed;inset:0;z-index:99999;display:flex;" +
+    "flex-direction:column;align-items:center;justify-content:center;gap:12px;" +
+    "padding:24px;text-align:center;background:var(--paper);color:var(--ink)";
+  const text = document.createElement("p");
+  text.textContent = "You have been signed out. Your work on this page is still here.";
+  const link = document.createElement("a");
+  link.href = "/login.html";
+  link.target = "_blank";
+  link.className = "btn primary";
+  link.textContent = "Sign in in a new tab, then come back";
+  cover.append(text, link);
+  document.body.appendChild(cover);
+  for (const el of document.querySelectorAll("audio, video")) el.pause();
+}
+
+// For whoever approves accounts: a link to do so, with the number waiting.
+function showPeople(who) {
+  const link = $("people-link");
+  if (!link) return;
+  link.classList.toggle("hidden", !who.admin);
+  link.textContent = who.waiting ? `People (${who.waiting} waiting)` : "People";
+}
+
+// Uncover for the same person; start afresh if someone else has signed in.
+async function checkWho() {
+  if (!me || (!$("signed-out") && document.hidden)) return;
+  let now;
+  try {
+    const who = await (await _fetch("/api/me")).json();
+    now = who.username;
+    showPeople(who);
+  } catch { return; }
+  if (!now) showSignedOut();
+  else if (now !== me) window.location.reload();
+  else if ($("signed-out")) { $("signed-out").remove(); lastUse = Date.now(); }
+}
+window.addEventListener("focus", checkWho);
+document.addEventListener("visibilitychange", checkWho);
+
+const _fetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  const res = await _fetch(url, opts);
+  if (res.status === 401 && String(url).includes("/api/")) {
+    showSignedOut();
+    throw new Error("Signed out. Sign in again, then retry.");
+  }
+  return res;
+};
+
+// Sessions end after an hour without use. Reading or editing a transcript
+// makes no requests, so tell the server about it, at most every 5 minutes.
+let lastPing = Date.now();
+let lastUse = Date.now();
+for (const type of ["pointerdown", "keydown"]) {
+  document.addEventListener(type, () => {
+    lastUse = Date.now();
+    if (lastUse - lastPing < 5 * 60 * 1000 || $("signed-out")) return;
+    lastPing = lastUse;
+    fetch(API + "/api/me").catch(() => {});
+  }, { passive: true });
+}
+setInterval(() => {
+  if (!running && Date.now() - lastUse > 60 * 60 * 1000) showSignedOut();
+}, 60 * 1000);
+
+// Shown by restoreJobs(), once we know who is signed in.
+const logoutBtn = $("logout-btn");
+if (logoutBtn) {
+  logoutBtn.addEventListener("click", async () => {
+    try { await Vault.lock(); } catch {}
+    try { await fetch(API + "/api/logout", { method: "POST" }); } catch {}
+    window.location.replace("/login.html");
+  });
+}
+
+/* ---------------- Model hint ---------------- */
+
+const modelHints = {
+  auto: "Auto uses the <strong>Whisper large-v3</strong> model for best accuracy in every language. Larger models are slower and need more memory.",
+  small: "<strong>Whisper small</strong> — fastest, lowest memory. Good for quick English drafts.",
+  medium: "<strong>Whisper medium</strong> — balanced accuracy and speed (~4 GB RAM).",
+  large: "<strong>Whisper large-v3</strong> — most accurate, best for Tamil. Slower and needs ~6–8 GB RAM.",
+};
+const trModel = $("tr-model");
+const modelHint = $("model-hint");
+if (trModel && modelHint) {
+  trModel.addEventListener("change", () => {
+    modelHint.innerHTML = modelHints[trModel.value] || modelHints.auto;
+  });
+}
+
+/* Grey out models that are not on this machine, and say why. */
+if (trModel) {
+  fetch(API + "/api/models")
+    .then((r) => (r.ok ? r.json() : { models: [] }))
+    .then(({ models }) => {
+      for (const m of models) {
+        const opt = trModel.querySelector(`option[value="${m.id}"]`);
+        if (!opt || m.available) continue;
+        opt.disabled = true;
+        opt.textContent += ` (${m.reason})`;
+      }
+    })
+    .catch(() => {});
+}
+
+/* ---------------- Tabs ---------------- */
+
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((t) => {
+      t.classList.remove("active");
+      t.setAttribute("aria-selected", "false");
+    });
+    document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+    tab.classList.add("active");
+    tab.setAttribute("aria-selected", "true");
+    $("panel-" + tab.dataset.tab).classList.add("active");
+  });
+});
+
+/* ---------------- Helpers ---------------- */
+
+function setStatus(el, msg, isError = false) {
+  el.textContent = msg;
+  el.classList.toggle("error", isError);
+}
+
+/* Parse a response as JSON, but fall back to a readable message if the
+   server returned plain text (e.g. a bare "Internal Server Error"). */
+async function readJson(res) {
+  const raw = await res.text();
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    throw new Error(`Server error (HTTP ${res.status}): ${raw.slice(0, 300)}`);
+  }
+  if (!res.ok) throw new Error(data.detail || `Request failed (HTTP ${res.status})`);
+  return data;
+}
+
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function copyText(btn, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const old = btn.textContent;
+    btn.textContent = "Copied";
+    setTimeout(() => (btn.textContent = old), 1200);
+  } catch {
+    /* clipboard may be blocked on http://localhost in some browsers */
+  }
+}
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60);
+  const sec = (s % 60).toFixed(1).padStart(4, "0");
+  return `${String(m).padStart(2, "0")}:${sec}`;
+}
+
+const LANG_NAMES = { en: "English", ta: "Tamil" };
+
+const VIDEO_RE = /\.(mp4|webm|mov|mkv|avi|m4v|3gp|wmv|mpeg|mpg|flv|ts)$/i;
+
+/* ---------------- Persistence ----------------
+   Transcripts (and the original audio/video, so playback survives too) are
+   saved in this browser only, encrypted for the person signed in: vault.js. */
+
+const _mediaSaved = new Set();
+
+async function dbPut(record) {
+  if (!vaultKey) return;
+  try {
+    await Vault.put(me, vaultKey, record, !_mediaSaved.has(record.id));
+    _mediaSaved.add(record.id);
+  } catch { /* storage unavailable (e.g. private mode) — fail silently */ }
+}
+
+async function dbDelete(id) {
+  try { await Vault.remove(me, id); } catch {}
+}
+
+async function dbClear() {
+  try { await Vault.remove(me); } catch {}
+}
+
+function jobToRecord(job) {
+  return {
+    id: job.id,
+    name: job.name,
+    baseName: job.baseName,
+    status: job.status,
+    text: job.els ? job.els.ta.value : job.text || "",
+    tanglish: job.els && job.els.romTa ? job.els.romTa.value : job.tanglish || "",
+    segments: job.segments || [],
+    language: job.language || "",
+    duration: job.duration || 0,
+    elapsed: job.elapsed || 0,
+    mime: job.mime || "",
+    blob: job.file || job.blob || null,
+  };
+}
+
+const _saveTimers = {};
+function saveJob(job) {
+  // Only persist successful transcripts; debounce so edits don't thrash.
+  if (job.status !== "done") return;
+  clearTimeout(_saveTimers[job.id]);
+  _saveTimers[job.id] = setTimeout(() => dbPut(jobToRecord(job)), 350);
+}
+
+/* ---------------- Media (playback) ---------------- */
+
+function jobBlob(job) {
+  return job.file || job.blob || null;
+}
+
+function isVideo(job) {
+  const mime = job.mime || (jobBlob(job) && jobBlob(job).type) || "";
+  return mime.startsWith("video") || VIDEO_RE.test(job.name || "");
+}
+
+function buildMedia(job) {
+  const blob = jobBlob(job);
+  if (!blob) return null;
+  const el = document.createElement(isVideo(job) ? "video" : "audio");
+  el.controls = true;
+  el.preload = "metadata";
+  el.className = "job-media";
+  if (job._url) URL.revokeObjectURL(job._url);
+  job._url = URL.createObjectURL(blob);
+  el.src = job._url;
+  return el;
+}
+
+/* ================= Tab 1: Bulk transcribe ================= */
+
+const dropzone = $("dropzone");
+const fileInput = $("file-input");
+const btnTranscribe = $("btn-transcribe");
+const btnDownloadAll = $("btn-download-all");
+const btnClear = $("btn-clear");
+const jobsBox = $("jobs");
+
+let jobs = [];        // { id, file, baseName, status, text, segments, els }
+let running = false;
+let nextId = 1;
+
+/* ---- file selection ---- */
+
+function addFiles(fileList) {
+  const files = Array.from(fileList || []);
+  for (const file of files) {
+    const job = {
+      id: nextId++,
+      file,
+      name: file.name,
+      mime: file.type || "",
+      baseName: file.name.replace(/\.[^.]+$/, "") || `transcript-${nextId}`,
+      status: "queued",
+      text: "",
+      tanglish: "",
+      segments: [],
+      els: {},
+    };
+    jobs.push(job);
+    renderJobCard(job);
+  }
+  updateControls();
+}
+
+dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
+});
+fileInput.addEventListener("change", () => {
+  addFiles(fileInput.files);
+  fileInput.value = ""; // allow re-selecting the same file later
+});
+
+["dragover", "dragenter"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("dragover"); })
+);
+["dragleave", "drop"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); })
+);
+dropzone.addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+
+/* ---- per-job card ---- */
+
+function renderJobCard(job) {
+  const card = document.createElement("div");
+  card.className = "job";
+  card.dataset.id = job.id;
+
+  const head = document.createElement("div");
+  head.className = "job-head";
+
+  const left = document.createElement("div");
+  left.className = "job-title";
+  const name = document.createElement("span");
+  name.className = "job-name";
+  name.textContent = job.name || (job.file && job.file.name) || "audio";
+  const status = document.createElement("span");
+  status.className = "job-status";
+  status.textContent = "Queued";
+  left.append(name, status);
+
+  const actions = document.createElement("div");
+  actions.className = "job-actions";
+  const tsBtn = btn("Timestamps", "ghost");
+  const copyBtn = btn("Copy", "ghost");
+  const dlBtn = btn("Download .txt", "");
+  const delBtn = btn("Remove", "ghost");
+  actions.append(tsBtn, copyBtn, dlBtn, delBtn);
+
+  head.append(left, actions);
+
+  // Media player (audio or video) so the transcript can be checked against
+  // the recording. Built from the uploaded/stored blob.
+  const media = buildMedia(job);
+
+  const ta = document.createElement("textarea");
+  ta.className = "job-transcript";
+  ta.spellcheck = false;
+  ta.placeholder = "Transcript will appear here as it's produced. Edit freely.";
+  ta.addEventListener("input", () => { job.text = ta.value; saveJob(job); });
+
+  // Tanglish (romanized Tamil) — hidden until there's something to show.
+  const romLabel = document.createElement("p");
+  romLabel.className = "job-sublabel hidden";
+  romLabel.textContent = "Tanglish · Tamil in English letters";
+  const romTa = document.createElement("textarea");
+  romTa.className = "job-tanglish hidden";
+  romTa.spellcheck = false;
+  romTa.addEventListener("input", () => { job.tanglish = romTa.value; saveJob(job); });
+
+  const segBox = document.createElement("div");
+  segBox.className = "job-segments hidden";
+
+  card.append(head);
+  if (media) card.append(media);
+  card.append(ta, romLabel, romTa, segBox);
+  jobsBox.appendChild(card);
+
+  job.els = { card, status, ta, romLabel, romTa, segBox, media, tsBtn, copyBtn, dlBtn };
+
+  // Restore saved content (when re-rendered from storage after a refresh).
+  if (job.text) ta.value = job.text;
+  if (job.tanglish) showTanglish(job, job.tanglish);
+  if (job.segments && job.segments.length) renderSegments(job);
+  if (job.status === "done") {
+    const langLabel = LANG_NAMES[job.language] || job.language || "";
+    setJobStatus(
+      job,
+      `Done · ${langLabel}${job.duration ? " · " + fmtTime(job.duration) : ""}` +
+        (job.elapsed ? ` · ${job.elapsed}s` : "")
+    );
+  }
+
+  tsBtn.addEventListener("click", () => {
+    const showing = !segBox.classList.toggle("hidden");
+    tsBtn.textContent = showing ? "Hide times" : "Timestamps";
+  });
+  copyBtn.addEventListener("click", () => copyText(copyBtn, jobText(job)));
+  dlBtn.addEventListener("click", () =>
+    downloadText(`${job.baseName}-transcript.txt`, jobText(job))
+  );
+  delBtn.addEventListener("click", () => removeJob(job));
+}
+
+/* Render (or re-render) the timestamped segment rows into a job's seg box. */
+function renderSegments(job) {
+  const { segBox } = job.els;
+  segBox.innerHTML = "";
+  for (const s of job.segments) segBox.appendChild(makeSegmentRow(s, job));
+}
+
+/* Remove a single job (card + stored copy). */
+function removeJob(job) {
+  if (running && job.status === "running") return;
+  if (job._url) { URL.revokeObjectURL(job._url); job._url = null; }
+  dbDelete(job.id);
+  jobs = jobs.filter((j) => j.id !== job.id);
+  if (job.els && job.els.card) job.els.card.remove();
+  updateControls();
+}
+
+/* Combined text for copy/download: transcript, plus Tanglish if present. */
+function jobText(job) {
+  const main = job.els.ta.value;
+  const rom = job.els.romTa ? job.els.romTa.value.trim() : "";
+  if (!rom) return main;
+  return `TAMIL\n${main}\n\nTANGLISH\n${rom}\n`;
+}
+
+function btn(label, variant) {
+  const b = document.createElement("button");
+  b.className = "btn " + variant;
+  b.textContent = label;
+  return b;
+}
+
+function setJobStatus(job, text) {
+  job.els.status.textContent = text;
+}
+
+/* ---- processing queue (sequential) ---- */
+
+btnTranscribe.addEventListener("click", () => processQueue());
+
+async function processQueue() {
+  if (running) return;
+  running = true;
+  updateControls();
+
+  const pending = jobs.filter((j) => j.status === "queued");
+  let done = jobs.filter((j) => j.status === "done").length;
+  const total = jobs.length;
+
+  for (const job of pending) {
+    setStatus($("tr-status"), `Transcribing ${done + 1} of ${total}…`);
+    try {
+      await transcribeJob(job);
+      job.status = "done";
+    } catch (err) {
+      job.status = "error";
+      setJobStatus(job, `Error: ${err.message}`);
+      job.els.status.classList.add("err");
+    }
+    saveJob(job); // persist the finished transcript (+ audio) for refresh
+    done = jobs.filter((j) => j.status === "done").length;
+    updateControls();
+  }
+
+  running = false;
+  const errors = jobs.filter((j) => j.status === "error").length;
+  setStatus(
+    $("tr-status"),
+    errors ? `Finished — ${done} done, ${errors} failed.` : `All ${done} done.`
+  );
+  updateControls();
+}
+
+async function transcribeJob(job) {
+  const { ta, romTa, romLabel, segBox } = job.els;
+  job.status = "running";
+  setJobStatus(job, "Uploading…");
+  ta.value = "";
+  if (romTa) { romTa.value = ""; romTa.classList.add("hidden"); }
+  if (romLabel) romLabel.classList.add("hidden");
+  segBox.innerHTML = "";
+  job.segments = [];
+  job.tanglish = "";
+
+  const started = Date.now();
+  let duration = 0;
+  let lastEnd = 0;
+  const tick = setInterval(() => {
+    const elapsed = Math.round((Date.now() - started) / 1000);
+    if (duration > 0) {
+      const pct = Math.min(99, Math.round((lastEnd / duration) * 100));
+      setJobStatus(job, `Transcribing… ${pct}% (${elapsed}s)`);
+    } else {
+      setJobStatus(job, `Transcribing… ${elapsed}s`);
+    }
+  }, 500);
+
+  const form = new FormData();
+  form.append("file", job.file);
+  form.append("language", $("tr-language").value);
+  form.append("model", $("tr-model").value);
+  form.append("hotwords", ($("tr-hotwords") && $("tr-hotwords").value) || "");
+
+  try {
+    const res = await fetch(API + "/api/transcribe", { method: "POST", body: form });
+    if (!res.ok) {
+      const raw = await res.text();
+      let msg;
+      try { msg = JSON.parse(raw).detail; } catch { msg = raw.slice(0, 200); }
+      throw new Error(msg || `HTTP ${res.status}`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const parts = [];
+    const romParts = [];
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        const evt = JSON.parse(line);
+
+        if (evt.type === "meta") {
+          duration = evt.duration || 0;
+          job.language = evt.language;
+        } else if (evt.type === "segment") {
+          parts.push(evt.text);
+          job.segments.push({
+            start: evt.start, end: evt.end, text: evt.text, tanglish: evt.tanglish || "",
+          });
+          lastEnd = evt.end;
+          ta.value = parts.join(" ");
+          ta.scrollTop = ta.scrollHeight;
+          if (evt.tanglish) {
+            romParts.push(evt.tanglish);
+            showTanglish(job, romParts.join(" "));
+          }
+          segBox.appendChild(makeSegmentRow(job.segments[job.segments.length - 1], job));
+        } else if (evt.type === "done") {
+          if (evt.text) ta.value = evt.text;
+          job.text = ta.value;
+          if (evt.tanglish) showTanglish(job, evt.tanglish);
+        } else if (evt.type === "error") {
+          throw new Error(evt.message);
+        }
+      }
+    }
+
+    const secs = Math.round((Date.now() - started) / 1000);
+    job.duration = duration;
+    job.elapsed = secs;
+    const langLabel = LANG_NAMES[job.language] || job.language || "";
+    setJobStatus(job, `Done · ${langLabel} · ${fmtTime(duration)} · ${secs}s`);
+    job.els.status.classList.remove("err");
+  } finally {
+    clearInterval(tick);
+  }
+}
+
+function showTanglish(job, text) {
+  const { romTa, romLabel } = job.els;
+  if (!romTa) return;
+  romTa.value = text;
+  romTa.classList.remove("hidden");
+  if (romLabel) romLabel.classList.remove("hidden");
+  job.tanglish = text;
+}
+
+function makeSegmentRow(s, job) {
+  const row = document.createElement("div");
+  row.className = "segment" + (s.tanglish ? " has-rom" : "");
+  const t = document.createElement("button");
+  t.type = "button";
+  t.className = "seg-time";
+  t.textContent = `${fmtTime(s.start)}–${fmtTime(s.end)}`;
+  t.title = "Jump to this point";
+  // Click a timestamp to seek + play the recording at that moment.
+  t.addEventListener("click", () => {
+    const media = job && job.els && job.els.media;
+    if (!media) return;
+    media.currentTime = s.start;
+    media.play().catch(() => {});
+    media.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
+  const wrap = document.createElement("span");
+  wrap.className = "seg-text";
+  const p = document.createElement("span");
+  p.textContent = s.text;
+  wrap.append(p);
+  if (s.tanglish) {
+    const r = document.createElement("span");
+    r.className = "seg-rom";
+    r.textContent = s.tanglish;
+    wrap.append(r);
+  }
+  row.append(t, wrap);
+  return row;
+}
+
+/* ---- top controls ---- */
+
+function updateControls() {
+  const haveJobs = jobs.length > 0;
+  const pending = jobs.some((j) => j.status === "queued");
+  const anyDone = jobs.some((j) => j.status === "done");
+
+  btnTranscribe.disabled = !pending || running;
+  btnTranscribe.textContent = running
+    ? "Transcribing…"
+    : pending && anyDone
+    ? "Transcribe remaining"
+    : "Transcribe all";
+
+  btnDownloadAll.classList.toggle("hidden", !anyDone);
+  btnClear.classList.toggle("hidden", !haveJobs || running);
+
+  const count = jobs.length;
+  $("dz-file").textContent = count
+    ? `${count} file${count > 1 ? "s" : ""} added`
+    : "";
+}
+
+btnClear.addEventListener("click", async () => {
+  if (running) return;
+  if (jobs.length && !confirm(
+    "Clear all recordings and transcripts? This permanently deletes the saved " +
+    "copies on this computer and can't be undone."
+  )) return;
+  for (const j of jobs) if (j._url) URL.revokeObjectURL(j._url);
+  jobs = [];
+  jobsBox.innerHTML = "";
+  await dbClear();
+  setStatus($("tr-status"), "");
+  updateControls();
+});
+
+/* ---- restore saved jobs on load ---- */
+
+async function restoreJobs() {
+  try {
+    const who = await (await fetch(API + "/api/me")).json();
+    me = who.username;
+    showPeople(who);
+  } catch { return; }
+  if (logoutBtn) {
+    logoutBtn.classList.remove("hidden");
+    logoutBtn.title = "Sign out " + me;
+  }
+  let records = [], locked = 0, lastId = 0;
+  try {
+    vaultKey = await Vault.keyFor(me);
+    if (!vaultKey) {
+      setStatus($("tr-status"), "New transcripts won't be saved in this browser until " +
+        "you sign out and in again.");
+      return;
+    }
+    ({ records, locked, lastId } = await Vault.all(me, vaultKey));
+    const old = await Vault.oldCount();
+    if (old && confirm(
+      `This browser holds ${old} recording${old > 1 ? "s" : ""} saved before each ` +
+      "person had their own login.\n\nOK: they are mine. Lock them to my account.\n" +
+      "Cancel: they are not mine, or I'm not sure. Leave them for their owner."
+    )) {
+      await Vault.claimOld(me, vaultKey, Math.max(lastId + 1, nextId));
+      ({ records, locked, lastId } = await Vault.all(me, vaultKey));
+    }
+  } catch { return; }
+  nextId = Math.max(nextId, lastId + 1);
+  for (const r of records) _mediaSaved.add(r.id);
+  if (locked) {
+    setStatus($("tr-status"), `${locked} saved transcript${locked > 1 ? "s were" : " was"} ` +
+      "locked with an earlier key and can't be opened.");
+  }
+  if (!records.length) return;
+  records.sort((a, b) => a.id - b.id);
+  for (const r of records) {
+    const job = {
+      id: r.id,
+      blob: r.blob || null,
+      name: r.name,
+      mime: r.mime || "",
+      baseName: r.baseName || (r.name || "transcript").replace(/\.[^.]+$/, ""),
+      status: r.status || "done",
+      text: r.text || "",
+      tanglish: r.tanglish || "",
+      segments: r.segments || [],
+      language: r.language || "",
+      duration: r.duration || 0,
+      elapsed: r.elapsed || 0,
+      els: {},
+    };
+    jobs.push(job);
+    if (job.id >= nextId) nextId = job.id + 1;
+    renderJobCard(job);
+  }
+  if (!locked) {
+    setStatus($("tr-status"), `Restored ${records.length} saved transcript${records.length > 1 ? "s" : ""}.`);
+  }
+  updateControls();
+}
+
+restoreJobs();
+
+/* ---- download all as a zip ---- */
+
+btnDownloadAll.addEventListener("click", () => {
+  const done = jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
+  if (!done.length) return;
+  const used = {};
+  const files = done.map((j) => {
+    let nm = `${j.baseName}-transcript.txt`;
+    if (used[nm]) nm = `${j.baseName}-transcript-${used[nm]++}.txt`;
+    else used[nm] = 1;
+    return { name: nm, text: jobText(j) };
+  });
+  const blob = makeZip(files);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "transcripts.zip";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+/* Minimal, dependency-free ZIP builder (STORE method, no compression).
+   Keeps the app fully offline — no external library needed. */
+function crc32(bytes) {
+  let table = crc32._t;
+  if (!table) {
+    table = crc32._t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = (crc >>> 8) ^ table[(crc ^ bytes[i]) & 0xff];
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function makeZip(fileEntries) {
+  const enc = new TextEncoder();
+  const chunks = [];
+  let offset = 0;
+  const central = [];
+  const u16 = (n) => new Uint8Array([n & 255, (n >> 8) & 255]);
+  const u32 = (n) =>
+    new Uint8Array([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255]);
+  const push = (a) => { chunks.push(a); offset += a.length; };
+
+  for (const f of fileEntries) {
+    const nameBytes = enc.encode(f.name);
+    const data = enc.encode(f.text);
+    const crc = crc32(data);
+    const localOffset = offset;
+
+    push(u32(0x04034b50)); push(u16(20)); push(u16(0)); push(u16(0));
+    push(u16(0)); push(u16(0));               // time, date
+    push(u32(crc)); push(u32(data.length)); push(u32(data.length));
+    push(u16(nameBytes.length)); push(u16(0));
+    push(nameBytes); push(data);
+
+    const c = [];
+    c.push(u32(0x02014b50)); c.push(u16(20)); c.push(u16(20));
+    c.push(u16(0)); c.push(u16(0)); c.push(u16(0)); c.push(u16(0));
+    c.push(u32(crc)); c.push(u32(data.length)); c.push(u32(data.length));
+    c.push(u16(nameBytes.length)); c.push(u16(0)); c.push(u16(0));
+    c.push(u16(0)); c.push(u16(0)); c.push(u32(0)); c.push(u32(localOffset));
+    c.push(nameBytes);
+    central.push(c);
+  }
+
+  const centralStart = offset;
+  let centralSize = 0;
+  for (const rec of central) for (const p of rec) { push(p); centralSize += p.length; }
+
+  push(u32(0x06054b50)); push(u16(0)); push(u16(0));
+  push(u16(central.length)); push(u16(central.length));
+  push(u32(centralSize)); push(u32(centralStart)); push(u16(0));
+
+  const total = chunks.reduce((s, a) => s + a.length, 0);
+  const out = new Uint8Array(total);
+  let p = 0;
+  for (const a of chunks) { out.set(a, p); p += a.length; }
+  return new Blob([out], { type: "application/zip" });
+}
+
+/* ---------------- Tab 2: Text → IPA ---------------- */
+
+$("btn-ipa").addEventListener("click", async () => {
+  const text = $("ipa-input").value.trim();
+  const status = $("ipa-status");
+  if (!text) { setStatus(status, "Enter some text first.", true); return; }
+
+  $("btn-ipa").disabled = true;
+  setStatus(status, "Converting…");
+
+  try {
+    const res = await fetch(API + "/api/ipa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, language: $("ipa-language").value }),
+    });
+    const data = await readJson(res);
+
+    $("ipa-output").textContent = data.ipa;
+    $("ipa-meta").textContent = LANG_NAMES[data.language] || data.language;
+
+    const tWrap = $("ipa-tanglish-wrap");
+    if (data.tanglish) {
+      $("ipa-tanglish").textContent = data.tanglish;
+      tWrap.classList.remove("hidden");
+    } else {
+      tWrap.classList.add("hidden");
+    }
+
+    const grid = $("ipa-words");
+    grid.innerHTML = "";
+    data.words.forEach(({ word, ipa }) => {
+      const card = document.createElement("div");
+      card.className = "word-card";
+      const w = document.createElement("div");
+      w.className = "w";
+      w.textContent = word;
+      const p = document.createElement("div");
+      p.className = "p";
+      p.textContent = `/${ipa}/`;
+      card.append(w, p);
+      grid.appendChild(card);
+    });
+
+    $("ipa-result").classList.remove("hidden");
+    setStatus(status, "");
+  } catch (err) {
+    setStatus(status, err.message, true);
+  } finally {
+    $("btn-ipa").disabled = false;
+  }
+});
+
+/* ---------------- Tab 3: Morphology ---------------- */
+
+const TENSE_ORDER = ["Past", "Present", "Future"];
+let morphData = null; // last analysis, for copy/download
+
+function morphEngineVisibility() {
+  const lang = $("morph-language").value;
+  const looksTamil = /[஀-௿]/.test($("morph-input").value);
+  const show = lang === "ta" || (lang === "auto" && looksTamil);
+  $("morph-engine-field").classList.toggle("hidden", !show);
+}
+$("morph-language").addEventListener("change", morphEngineVisibility);
+$("morph-input").addEventListener("input", morphEngineVisibility);
+morphEngineVisibility();
+
+$("btn-morph").addEventListener("click", async () => {
+  const text = $("morph-input").value.trim();
+  const status = $("morph-status");
+  if (!text) { setStatus(status, "Enter some text first.", true); return; }
+
+  $("btn-morph").disabled = true;
+  setStatus(status, "Analyzing… (the first run may download a language model)");
+
+  try {
+    const res = await fetch(API + "/api/morphology", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        language: $("morph-language").value,
+        tamil_engine: $("morph-engine").value,
+      }),
+    });
+    const data = await readJson(res);
+    morphData = data;
+    renderMorphology(data);
+    $("morph-result").classList.remove("hidden");
+    setStatus(status, "");
+  } catch (err) {
+    setStatus(status, err.message, true);
+  } finally {
+    $("btn-morph").disabled = false;
+  }
+});
+
+const ENGINE_NAMES = {
+  spacy: "spaCy", stanza: "Stanza", thamizhi: "ThamizhiMorph",
+};
+
+function renderMorphology(data) {
+  $("morph-meta").textContent =
+    `${LANG_NAMES[data.language] || data.language} · ${ENGINE_NAMES[data.engine] || data.engine}`;
+
+  /* --- summary cards --- */
+  const s = data.summary;
+  const box = $("morph-summary");
+  box.innerHTML = "";
+  const items = [
+    ["Utterances", s.utterance_count],
+    ["Total words", s.total_words],
+    ["Nouns", s.total_nouns],
+    ["Verbs", s.total_verbs],
+    ["Noun : verb", s.noun_verb_ratio ?? "—"],
+    ["MLU (words)", s.mlu_words],
+  ];
+  if (s.mlu_morphemes != null) items.push(["MLU (morphemes)", s.mlu_morphemes]);
+  items.push(["Type–token ratio", s.type_token_ratio]);
+  const tenses = TENSE_ORDER
+    .filter((t) => s.tense_distribution[t])
+    .map((t) => `${t} ${s.tense_distribution[t]}`)
+    .join(" · ");
+  items.push(["Verb tenses", tenses || "—"]);
+
+  for (const [label, value] of items) {
+    const card = document.createElement("div");
+    card.className = "stat-card";
+    const v = document.createElement("div");
+    v.className = "stat-value";
+    v.textContent = value;
+    const l = document.createElement("div");
+    l.className = "stat-label";
+    l.textContent = label;
+    card.append(v, l);
+    box.appendChild(card);
+  }
+
+  /* --- per-utterance cards --- */
+  const list = $("morph-utterances");
+  list.innerHTML = "";
+  data.utterances.forEach((u, i) => {
+    const card = document.createElement("div");
+    card.className = "utt-card";
+
+    const head = document.createElement("div");
+    head.className = "utt-head";
+    const title = document.createElement("div");
+    title.className = "utt-text";
+    title.textContent =
+      `${i + 1}. ${u.speaker ? u.speaker + ": " : ""}${u.text}`;
+    const counts = document.createElement("div");
+    counts.className = "utt-counts";
+    const tenseStr = TENSE_ORDER
+      .filter((t) => u.tenses[t])
+      .map((t) => `${t.toLowerCase()} ×${u.tenses[t]}`)
+      .join(", ");
+    counts.innerHTML =
+      `<span class="chip chip-noun">nouns ${u.noun_count}</span>` +
+      `<span class="chip chip-verb">verbs ${u.verb_count}</span>` +
+      `<span class="chip">words ${u.word_count}</span>` +
+      (tenseStr ? `<span class="chip chip-tense">${tenseStr}</span>` : "");
+    head.append(title, counts);
+
+    const table = document.createElement("table");
+    table.className = "morph-table";
+    const showMorphemes = u.words.some((w) => w.morphemes != null);
+    table.innerHTML =
+      `<thead><tr><th>Word</th><th>Lemma</th><th>Part of speech</th>` +
+      `<th>Tense</th><th>Features</th>` +
+      (showMorphemes ? "<th>Morphemes</th>" : "") +
+      `</tr></thead>`;
+    const tbody = document.createElement("tbody");
+    for (const w of u.words) {
+      const tr = document.createElement("tr");
+      const posClass =
+        w.upos === "NOUN" || w.upos === "PROPN" ? "pos-noun" :
+        w.upos === "VERB" || w.upos === "AUX" ? "pos-verb" :
+        w.pos === "unknown" ? "pos-unknown" : "";
+      tr.innerHTML =
+        `<td class="w-cell">${escapeHtml(w.word)}</td>` +
+        `<td>${escapeHtml(w.lemma || "")}</td>` +
+        `<td class="${posClass}">${escapeHtml(w.pos)}</td>` +
+        `<td>${w.tense ? escapeHtml(w.tense) : "—"}</td>` +
+        `<td class="feat-cell">${escapeHtml(w.features || w.analysis || "—")}</td>` +
+        (showMorphemes ? `<td>${w.morphemes ?? "—"}</td>` : "");
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+
+    card.append(head, table);
+    list.appendChild(card);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function morphReport(data) {
+  const s = data.summary;
+  const lines = [];
+  lines.push("MORPHOLOGICAL ANALYSIS (Speech Elf)");
+  lines.push(`Language: ${LANG_NAMES[data.language] || data.language}` +
+             ` · Engine: ${ENGINE_NAMES[data.engine] || data.engine}`);
+  lines.push("");
+  lines.push("SUMMARY");
+  lines.push(`  Utterances:        ${s.utterance_count}`);
+  lines.push(`  Total words:       ${s.total_words}`);
+  lines.push(`  Nouns:             ${s.total_nouns}`);
+  lines.push(`  Verbs:             ${s.total_verbs}`);
+  lines.push(`  Noun:verb ratio:   ${s.noun_verb_ratio ?? "—"}`);
+  lines.push(`  MLU (words):       ${s.mlu_words}`);
+  if (s.mlu_morphemes != null) lines.push(`  MLU (morphemes):   ${s.mlu_morphemes}`);
+  lines.push(`  Type–token ratio:  ${s.type_token_ratio}`);
+  const td = TENSE_ORDER.filter((t) => s.tense_distribution[t])
+    .map((t) => `${t} ${s.tense_distribution[t]}`).join(", ");
+  lines.push(`  Verb tenses:       ${td || "—"}`);
+  lines.push("");
+  lines.push("UTTERANCES");
+  data.utterances.forEach((u, i) => {
+    lines.push(`${i + 1}. ${u.speaker ? u.speaker + ": " : ""}${u.text}`);
+    lines.push(`   words ${u.word_count} · nouns ${u.noun_count} · verbs ${u.verb_count}` +
+      (Object.keys(u.tenses).length
+        ? " · tenses: " + TENSE_ORDER.filter((t) => u.tenses[t])
+            .map((t) => `${t} ×${u.tenses[t]}`).join(", ")
+        : ""));
+    for (const w of u.words) {
+      lines.push(`     ${w.word} — ${w.lemma || ""} · ${w.pos}` +
+        (w.tense ? ` · ${w.tense}` : "") +
+        (w.features || w.analysis ? ` · ${w.features || w.analysis}` : ""));
+    }
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
+$("btn-copy-morph").addEventListener("click", (e) => {
+  if (morphData) copyText(e.target, morphReport(morphData));
+});
+
+$("btn-download-morph").addEventListener("click", () => {
+  if (morphData) downloadText("morphology-analysis.txt", morphReport(morphData));
+});
+
+$("btn-copy-ipa").addEventListener("click", (e) =>
+  copyText(e.target, $("ipa-output").textContent)
+);
+
+$("btn-download-ipa").addEventListener("click", () => {
+  const original = $("ipa-input").value.trim();
+  const ipa = $("ipa-output").textContent;
+  const rom = $("ipa-tanglish").textContent.trim();
+  let out = `TEXT\n${original}\n\nIPA\n${ipa}\n`;
+  if (rom) out += `\nTANGLISH\n${rom}\n`;
+  downloadText("ipa-transcription.txt", out);
+});
+
+/* ================= Live dictation =================
+   Private, Whisper-based. The mic is recorded in short clips that are cut
+   at natural pauses and sent to this server's /api/dictate, which runs the
+   same offline Whisper models. Nothing leaves the machine the server runs
+   on, and it works in every browser. */
+
+const DICT_MIME = (() => {
+  if (!window.MediaRecorder) return "";
+  const candidates = [
+    "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4",
+  ];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+})();
+const DICT_EXT =
+  DICT_MIME.includes("ogg") ? "ogg" : DICT_MIME.includes("mp4") ? "m4a" : "webm";
+
+let activeDictation = null; // only one tab records at a time
+
+function friendlyMicError(err) {
+  const name = err && err.name;
+  if (name === "NotAllowedError" || name === "SecurityError")
+    return "Microphone access was blocked — allow the mic for this site and try again.";
+  if (name === "NotFoundError") return "No microphone found.";
+  return (err && err.message) || "Could not start dictation.";
+}
+
+/* Dictated text is appended to a textarea, preserving what was there. */
+function textareaAppendTarget(ta, onShow) {
+  let base = "";
+  return {
+    begin() {
+      if (onShow) onShow();
+      base = ta.value.replace(/\s+$/, "");
+      if (base) base += "\n";
+    },
+    update(text) {
+      ta.value = base + text;
+      ta.scrollTop = ta.scrollHeight;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+  };
+}
+
+function setupDictation(cfg) {
+  const inst = Object.assign({ active: false, cleanup: [], _pending: 0 }, cfg);
+
+  cfg.btn.addEventListener("click", async () => {
+    if (inst.active) { stopDictation(inst); return; }
+    if (activeDictation) stopDictation(activeDictation);
+    try {
+      inst.active = true;
+      activeDictation = inst;
+      inst.target.begin();
+      setDictButton(inst, true);
+      await startWhisperDictation(inst);
+    } catch (err) {
+      stopDictation(inst);
+      setStatus(inst.status, friendlyMicError(err), true);
+    }
+  });
+  return inst;
+}
+
+function setDictButton(inst, recording) {
+  inst.btn.classList.toggle("recording", recording);
+  inst.btn.setAttribute("aria-label", recording ? "Stop dictation" : "Start dictation");
+  inst.btn.title = recording ? "Stop dictation" : "Dictate";
+}
+
+function stopDictation(inst) {
+  const wasActive = inst.active;
+  inst.active = false;
+  if (activeDictation === inst) activeDictation = null;
+  if (inst._flush) { try { inst._flush(); } catch {} inst._flush = null; }
+  inst.cleanup.forEach((fn) => { try { fn(); } catch {} });
+  inst.cleanup = [];
+  setDictButton(inst, false);
+  if (wasActive)
+    setStatus(inst.status, inst._pending ? "Transcribing final clip…" : "");
+}
+
+/* ---- Private Whisper via /api/dictate ----
+   Records short clips, cutting at pauses (so words aren't split), and sends
+   each finished clip to the server. Transcribed text accumulates live. */
+
+async function startWhisperDictation(inst) {
+  if (!DICT_MIME || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+    throw new Error("Microphone recording is not supported in this browser.");
+
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true },
+  });
+  inst.cleanup.push(() => stream.getTracks().forEach((t) => t.stop()));
+
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ctx = new Ctx();
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  ctx.createMediaStreamSource(stream).connect(analyser);
+  const buf = new Uint8Array(analyser.fftSize);
+  inst.cleanup.push(() => ctx.close().catch(() => {}));
+
+  const SILENCE_RMS = 0.012; // below this = silence
+  const SPEECH_RMS = 0.02;   // above this = definitely speech
+
+  let finalized = "";
+  let chain = Promise.resolve(); // clips are transcribed in order
+  let recorder = null;
+  let segStart = 0;
+  let silentMs = 0;
+  let hadSpeech = false;
+
+  const refreshStatus = () => {
+    if (inst.active) {
+      setStatus(
+        inst.status,
+        inst._pending ? "Listening… (transcribing)" : "Listening…"
+      );
+    } else if (inst._pending) {
+      setStatus(inst.status, "Transcribing final clip…");
+    }
+  };
+
+  const sendClip = (blob) => {
+    if (!blob || blob.size < 2000) return;
+    inst._pending++;
+    refreshStatus();
+    chain = chain
+      .then(async () => {
+        const form = new FormData();
+        form.append("file", blob, "dictation." + DICT_EXT);
+        form.append("language", inst.getLanguage());
+        if (inst.getHotwords) form.append("hotwords", inst.getHotwords() || "");
+        const res = await fetch(API + "/api/dictate", { method: "POST", body: form });
+        const data = await readJson(res);
+        const text = (data.text || "").trim();
+        if (text) {
+          finalized = finalized ? finalized + " " + text : text;
+          inst.target.update(finalized);
+        }
+      })
+      .catch((err) => setStatus(inst.status, err.message, true))
+      .finally(() => {
+        inst._pending--;
+        if (inst.active) refreshStatus();
+        else if (!inst._pending)
+          setStatus(inst.status, finalized ? "Done." : "No speech detected.");
+      });
+  };
+
+  const startSegment = () => {
+    const segChunks = [];
+    const r = new MediaRecorder(stream, DICT_MIME ? { mimeType: DICT_MIME } : undefined);
+    r.ondataavailable = (e) => { if (e.data && e.data.size) segChunks.push(e.data); };
+    r._chunks = segChunks;
+    recorder = r;
+    r.start(250);
+    segStart = performance.now();
+    silentMs = 0;
+    hadSpeech = false;
+  };
+
+  const endSegment = (restart) => {
+    const r = recorder;
+    if (!r) return;
+    const send = hadSpeech;
+    r.onstop = () => {
+      if (send) sendClip(new Blob(r._chunks, { type: DICT_MIME || "audio/webm" }));
+    };
+    try { if (r.state !== "inactive") r.stop(); } catch {}
+    recorder = null;
+    if (restart && inst.active) startSegment();
+  };
+  inst._flush = () => endSegment(false);
+
+  const tick = setInterval(() => {
+    if (!recorder) return;
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = (buf[i] - 128) / 128;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / buf.length);
+    if (rms > SPEECH_RMS) hadSpeech = true;
+    silentMs = rms < SILENCE_RMS ? silentMs + 150 : 0;
+    const elapsed = performance.now() - segStart;
+    if (
+      (hadSpeech && elapsed >= 3500 && silentMs >= 500) || // pause → ship clip
+      (!hadSpeech && elapsed >= 5000) ||                    // pure silence → discard
+      elapsed >= 12000                                      // hard cap → keep it live
+    ) {
+      endSegment(true);
+    }
+  }, 150);
+  inst.cleanup.push(() => clearInterval(tick));
+
+  startSegment();
+  refreshStatus();
+}
+
+/* ---- Wire dictation into the IPA and Morphology tabs ---- */
+
+setupDictation({
+  btn: $("dict-ipa-btn"),
+  status: $("dict-ipa-status"),
+  getLanguage: () => $("ipa-language").value,
+  target: textareaAppendTarget($("ipa-input")),
+});
+
+setupDictation({
+  btn: $("dict-morph-btn"),
+  status: $("dict-morph-status"),
+  getLanguage: () => $("morph-language").value,
+  target: textareaAppendTarget($("morph-input")),
+});

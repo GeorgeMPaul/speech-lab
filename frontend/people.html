@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>People · Speech Elf</title>
+<meta name="description" content="Approve Speech Elf accounts.">
+<link rel="stylesheet" href="styles.css?v=20261226b">
+
+<!-- Theme is applied before paint to avoid a flash of the wrong mode. -->
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem("se-theme");
+      var theme = saved ||
+        (window.matchMedia &&
+         window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", theme);
+    } catch (e) {}
+  })();
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Parisienne&family=Quicksand:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+</head>
+<body>
+
+<main class="people-wrap">
+  <p><a class="link" href="/">Back to Speech Elf</a></p>
+  <h1>People</h1>
+
+  <h2>Waiting for you</h2>
+  <p>Speak to the person before you approve, and type the approval code <em>they</em> give you.
+     That way nobody can take over someone else's name.</p>
+  <div id="waiting"></div>
+
+  <h2>Can sign in</h2>
+  <ul id="users"></ul>
+  <p class="status">To remove someone, run this in the Speech Elf folder:
+     <code>.venv\Scripts\python backend\auth.py remove &lt;name&gt;</code></p>
+</main>
+
+<script>
+  const el = (id) => document.getElementById(id);
+  const make = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  };
+
+  async function api(url, body) {
+    const res = await fetch(url, body && {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401) { location.replace("/login.html"); throw new Error("Signed out."); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "That did not work.");
+    return data;
+  }
+
+  function card(r) {
+    const form = make("form", "login-card");
+    const what = make("p");
+    what.append(make("strong", "", r.username), r.reset
+      ? " asks to reset their login. Approving replaces their password and phone."
+      : " asks for a new account.");
+    const when = make("p", "status",
+      `${new Date(r.created * 1000).toLocaleString()} · from ${r.address}`);
+    const row = make("div", "people-row");
+    const code = make("input");
+    code.placeholder = "Approval code";
+    code.setAttribute("aria-label", `Approval code from ${r.username}`);
+    code.autocomplete = "off";
+    code.required = true;
+    const yes = make("button", "btn primary", "Approve");
+    const no = make("button", "btn", "Refuse");
+    no.type = "button";
+    const err = make("p", "login-error");
+    err.setAttribute("role", "alert");
+    row.append(code, yes, no);
+    form.append(what, when, row, err);
+    const decide = async (approve) => {
+      try {
+        await api("/api/people/decide", { id: r.id, approve, code: code.value });
+        await load();
+      } catch (e) { err.textContent = e.message; }
+    };
+    form.addEventListener("submit", (e) => { e.preventDefault(); decide(true); });
+    no.addEventListener("click", () => {
+      if (confirm(`Refuse the request for "${r.username}"?`)) decide(false);
+    });
+    return form;
+  }
+
+  async function load() {
+    try {
+      const { waiting, users } = await api("/api/people");
+      el("waiting").replaceChildren(...(waiting.length
+        ? waiting.map(card) : [make("p", "status", "No requests.")]));
+      el("users").replaceChildren(...users.map((u) => make("li", "",
+        u.username + (u.admin ? " (approves others)" : "") + (u.ready ? "" : " (not set up yet)"))));
+    } catch (e) {
+      el("waiting").replaceChildren(make("p", "status error", e.message));
+    }
+  }
+  load();
+</script>
+</body>
+</html>

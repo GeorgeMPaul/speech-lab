@@ -1,0 +1,31 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+faster-whisper>=1.0.0
+python-docx>=1.1        # Word output for backend/transcribe_videos.py
+phonemizer>=3.2
+spacy>=3.7
+stanza>=1.8
+
+# Indic-Transcribe in the Transcribe tab's model list.
+transformers>=5.5
+torchaudio>=2.11
+sentencepiece>=0.2
+safetensors>=0.5
+
+# ---- OCR tab ----
+# PyMuPDF reads the real text layer out of digital PDFs and rasterises scanned
+# pages; Pillow + NumPy do the preprocessing (deskew, denoise, Otsu binarize).
+pymupdf>=1.24
+pillow>=10.0
+numpy>=1.24
+# Tesseract engine. The Python package is a thin wrapper — the Tesseract binary
+# itself is a separate system install (see README), plus the .traineddata files
+# for each language (eng, tam, ...).
+pytesseract>=0.3.10
+# EasyOCR engine — pure pip, reuses the PyTorch that Stanza already pulls in.
+# Comment this out if you only want Tesseract and a lighter install.
+easyocr>=1.7
+# Optional: better denoising and a faster Otsu. Everything falls back to
+# Pillow/NumPy when it isn't installed.
+opencv-python-headless>=4.9
