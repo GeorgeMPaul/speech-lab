@@ -41,6 +41,7 @@ from starlette.datastructures import Headers, MutableHeaders
 
 import auth
 import ipa
+import media
 import morphology
 import ocr
 import tanglish
@@ -606,6 +607,27 @@ def analyze_morphology(req: MorphologyRequest):
         raise HTTPException(500, problem_text(e))
 
 
+def _parse_parts(starts: str, ends: str) -> list | None:
+    """"2,14" and "8," → [(2, 8), (14, None)]; the last part may have no end."""
+    if not starts.strip() and not ends.strip():
+        return None
+    try:
+        firsts = [float(s or 0) for s in starts.split(",")]
+        lasts = [float(s) if s.strip() else None for s in ends.split(",")]
+        if len(firsts) != len(lasts) or len(firsts) > 500 or None in lasts[:-1]:
+            raise ValueError
+        at = 0
+        for first, last in zip(firsts, lasts):
+            # Written so that "nan" and "inf" are refused too.
+            if not at <= first < (float("inf") if last is None else last) or last == float("inf"):
+                raise ValueError
+            at = last
+    except ValueError:
+        raise HTTPException(400, "The parts to transcribe must be in order, and each must "
+                                 "end after it starts.")
+    return list(zip(firsts, lasts))
+
+
 # Plain `def` (not async) so FastAPI runs it in a threadpool — the server
 # stays responsive while Whisper crunches the audio. The response is an
 # NDJSON stream: one JSON object per line, emitted as transcription proceeds,
@@ -617,8 +639,8 @@ def transcribe(
     language: str = Form("auto"),
     model: str = Form("auto"),
     hotwords: str = Form(""),
-    start: float = Form(0),
-    end: float | None = Form(None),
+    start: str = Form("", max_length=10000),
+    end: str = Form("", max_length=10000),
 ):
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -636,9 +658,7 @@ def transcribe(
     if hot and len(hot) > 1000:
         raise HTTPException(400, "Key terms too long (max 1000 characters).")
 
-    # Written so that "nan" and "inf" are refused too.
-    if not 0 <= start < (float("inf") if end is None else end) or end == float("inf"):
-        raise HTTPException(400, "The part to transcribe must end after it starts.")
+    parts = _parse_parts(start, end)
 
     model_choice = None if model in ("auto", "", None) else model
     if model_choice is not None:
@@ -666,11 +686,11 @@ def transcribe(
         try:
             for evt in transcription.transcribe_stream(
                 tmp_path, language=lang, model=model_choice, hotwords=hot,
-                start=start, end=end,
+                parts=parts,
             ):
                 if evt["type"] == "segment":  # times in the whole recording
-                    evt["start"] = round(evt["start"] + start, 2)
-                    evt["end"] = round(evt["end"] + start, 2)
+                    evt["start"] = round(media.time_in_recording(evt["start"], parts), 2)
+                    evt["end"] = round(media.time_in_recording(evt["end"], parts, True), 2)
                 if evt["type"] == "done":
                     evt["filename"] = file.filename
                 yield json.dumps(evt, ensure_ascii=False) + "\n"

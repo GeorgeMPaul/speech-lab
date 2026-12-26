@@ -25,15 +25,17 @@ CODECS = ("mp1", "mp2", "mp3", "aac", "ac3", "eac3", "opus", "vorbis", "flac", "
           "libopus", "libvorbis", "speex", "libspeex", "nellymoser")
 
 
-def load_audio(path: str, start: float = 0, end: float | None = None) -> np.ndarray:
+def load_audio(path: str, parts: list | None = None) -> np.ndarray:
     """The recording as mono 16 kHz float32, as faster-whisper's own reader gives it.
 
-    start and end, in seconds, keep only that part. Reading stops at the end."""
-    first = int(start * SAMPLE_RATE)
-    last = None if end is None else int(end * SAMPLE_RATE)
+    parts, [(start, end)] in seconds and in order, keeps only those and joins them.
+    An end of None is the end of the recording. Reading stops after the last part."""
+    wanted = [(round(start * SAMPLE_RATE), None if end is None else round(end * SAMPLE_RATE))
+              for start, end in parts or [(0, None)]]
+    last = wanted[-1][1]
     resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
     limit = int(MAX_AUDIO_HOURS * 3600 * SAMPLE_RATE)
-    parts, total = [], 0
+    pieces, total = [], 0
     try:
         with av.open(path, mode="r", metadata_errors="ignore", options={
                 "format_whitelist": FORMATS, "protocol_whitelist": "file"}) as container:
@@ -47,13 +49,12 @@ def load_audio(path: str, start: float = 0, end: float | None = None) -> np.ndar
                     frame.pts = None  # ignore broken timestamps
                 for out in resampler.resample(frame):
                     piece = out.to_ndarray().reshape(-1)
-                    kept = piece[max(0, first - total):
-                                 None if last is None else max(0, last - total)]
+                    kept = [piece[max(0, a - total):None if b is None else max(0, b - total)]
+                            for a, b in wanted]
                     total += len(piece)
                     if total > limit:
                         raise ValueError(f"Recordings can be at most {MAX_AUDIO_HOURS:g} hours long.")
-                    if len(kept):
-                        parts.append(kept)
+                    pieces += [k for k in kept if len(k)]
                 if last is not None and total >= last:
                     break
     except av.error.FFmpegError as e:
@@ -61,11 +62,21 @@ def load_audio(path: str, start: float = 0, end: float | None = None) -> np.ndar
     finally:
         del resampler
         gc.collect()  # FFmpeg's resampler is otherwise freed late
-    if total and not parts:
+    if total and not pieces:
         raise ValueError("The part you chose starts after the end of the recording.")
-    if not parts:
+    if not pieces:
         raise ValueError("This file has no sound in it.")
-    return np.concatenate(parts).astype(np.float32) / 32768.0
+    return np.concatenate(pieces).astype(np.float32) / 32768.0
+
+
+def time_in_recording(seconds: float, parts: list | None, is_end: bool = False) -> float:
+    """Where a moment of the joined parts is in the whole recording. A moment where
+    two parts meet is the end of one or the start of the next."""
+    for start, end in parts or [(0, None)]:
+        if end is None or seconds < end - start or (is_end and seconds <= end - start):
+            return start + seconds
+        seconds -= end - start
+    return end
 
 
 def _frames(container, stream):
