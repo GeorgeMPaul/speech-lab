@@ -40,7 +40,18 @@ function Run($exe) {
 $Python = & "$App\.venv\Scripts\python.exe" -c "import sys; print(sys.base_prefix)"
 if (-not $Python) { Write-Host "Start run.bat once first."; exit 1 }
 $Hub = if ($env:HF_HUB_CACHE) { $env:HF_HUB_CACHE } elseif ($env:HF_HOME) { "$env:HF_HOME\hub" } else { "$env:USERPROFILE\.cache\huggingface\hub" }
-$Stanza  = "$env:USERPROFILE\stanza_resources"
+# Stanza (Tamil morphology) moves its folder between versions, so ask the one installed.
+$ask = @'
+import importlib.util as u
+try:
+    from stanza.resources.common import DEFAULT_MODEL_DIR as d
+except Exception:
+    d = ''
+print(d)
+print('yes' if u.find_spec('en_core_web_sm') else 'no')
+'@
+$Stanza, $English = & "$App\.venv\Scripts\python.exe" -c $ask
+if (-not $Stanza) { $Stanza = "$env:USERPROFILE\stanza_resources" }
 $EasyOcr = "$env:USERPROFILE\.EasyOCR\model"
 $Readable = @("$App\backend", "$App\frontend", "$App\.venv", "$App\config.env", $Python, $Hub, $Stanza, $EasyOcr) |
     Where-Object { Test-Path $_ }
@@ -147,5 +158,15 @@ $task.SetSecurityDescriptor($task.GetSecurityDescriptor(4) + "(A;;GRGX;;;$($Me.U
 
 Write-Host ""
 Write-Host "Done. Start Speech Elf with run.bat as before. It now runs as '$Name'."
+$missing = @()
+if (-not (Test-Path "$Stanza\ta")) { $missing += "Tamil morphology" }
+if ($English -ne "yes") { $missing += "English morphology" }
+if (-not (Test-Path $EasyOcr)) { $missing += "EasyOCR" }
+if ($missing) {
+    Write-Host ""
+    Write-Host "Not downloaded yet, so these won't work in this mode: $($missing -join ', ')."
+    Write-Host "To add them: run this with -Undo, use each one once, then run this again."
+    Write-Host ""
+}
 Write-Host "Accounts asked for on the website are not collected in this mode, because the app"
 Write-Host "can't connect out. People ask for an account in Speech Elf itself."

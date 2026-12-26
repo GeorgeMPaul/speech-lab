@@ -4,9 +4,9 @@ updates:
     directory: /backend
     schedule:
       interval: weekly
-    groups:
-      all:
-        patterns: ["*"]
+    # Security fixes only. Routine new versions can stop transcription from working,
+    # so those are updated by hand and tested first (see requirements.txt).
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:
