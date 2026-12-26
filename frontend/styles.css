@@ -1254,6 +1254,7 @@ table.word-table .w-text { font-weight: 600; word-break: break-word; }
 .login-qr { display: block; width: 210px; margin: 14px auto; background: #fff; border-radius: 8px; }
 .people-wrap { max-width: 720px; margin: 0 auto; padding: 32px 20px; }
 .people-wrap .login-card { max-width: none; margin-bottom: 18px; padding: 20px; }
+.people-wrap strong, .people-wrap li { overflow-wrap: anywhere; }
 .people-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .people-row input { flex: 1 1 160px; width: auto; }
 .login-card .people-row .btn.primary { width: auto; margin: 0; }
