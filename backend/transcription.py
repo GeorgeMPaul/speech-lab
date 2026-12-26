@@ -188,6 +188,8 @@ def transcribe_stream(
     model: str | None = None,
     hotwords: str | None = None,
     style: str = "formal",
+    start: float = 0,
+    end: float | None = None,
 ):
     """
     Transcribe an audio file, yielding events as work progresses so the
@@ -198,13 +200,16 @@ def transcribe_stream(
     as actually said: போறேன், அவங்க, இருக்கு ...). Only affects Tamil and
     code-mixed audio.
 
+    start, end: transcribe only this part, in seconds. The times in the events
+    count from the start of that part.
+
     Yields dicts:
         {"type": "meta", "language", "language_probability", "duration", "model"}
         {"type": "segment", "start", "end", "text", "tanglish"}   (repeated)
         {"type": "done", "text", "tanglish"}                       (final)
     """
     size = resolve_model(model, language)
-    audio_input = media.load_audio(path)
+    audio_input = media.load_audio(path, start, end)
     whisper = get_model(size)
     if size in TAMIL_ONLY_MODELS:
         language = "ta"

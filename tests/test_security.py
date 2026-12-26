@@ -266,6 +266,37 @@ def test_long_recordings_are_stopped(tmp_path, monkeypatch):
         media.load_audio(str(tmp_path / "long.wav"))
 
 
+def test_only_the_chosen_part_is_read(tmp_path, monkeypatch):
+    path = str(tmp_path / "a.wav")
+    Path(path).write_bytes(tone(5))
+    whole = media.load_audio(path)
+    assert (media.load_audio(path, 1.5, 3) == whole[24000:48000]).all()
+    assert (media.load_audio(path, 4) == whole[64000:]).all()
+    with pytest.raises(ValueError, match="after the end"):
+        media.load_audio(path, 9)
+    monkeypatch.setattr(media, "MAX_AUDIO_HOURS", 4 / 3600)
+    assert len(media.load_audio(path, 0, 2)) == 32000  # the rest is never read
+
+
+def test_chosen_part_is_checked_and_times_fit_the_recording(monkeypatch):
+    c = browser()
+    sign_in(c, "asha", person("asha"))
+
+    def fake(path, start, end, **_):
+        assert (start, end) == (2.5, 4)
+        yield {"type": "segment", "start": 0.1, "end": 1.2, "text": "x", "tanglish": ""}
+
+    monkeypatch.setattr(main.transcription, "transcribe_stream", fake)
+
+    def send(**part):
+        return c.post("/api/transcribe", files={"file": ("a.wav", tone())}, data=part)
+
+    for start, end in (("3", "2"), ("-1", "2"), ("nan", "2"), ("0", "nan"), ("0", "inf"), ("inf", "")):
+        assert send(start=start, end=end).status_code in (400, 422), (start, end)
+    line = json.loads(send(start="2.5", end="4").text.splitlines()[1])
+    assert (line["start"], line["end"]) == (2.6, 3.7)
+
+
 def test_one_person_cannot_use_every_place():
     with main._job("a") as p1, main._job("a") as p2, main._job("a") as p3, main._job("a") as p4:
         assert (p1, p2, p3) == (None, None, None) and "several" in p4
