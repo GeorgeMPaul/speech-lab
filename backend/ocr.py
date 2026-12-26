@@ -109,6 +109,27 @@ IMAGE_EXTENSIONS = {
 DOC_EXTENSIONS = {".pdf"}
 ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS | DOC_EXTENSIONS
 
+# Pillow and MuPDF go by a file's contents, not its name, and know many formats
+# that are not page images. Only these may be opened, whatever a file is called.
+IMAGE_FORMATS = ("PNG", "JPEG", "MPO", "TIFF", "BMP", "GIF", "WEBP", "PPM")
+if Image is not None:
+    Image.MAX_IMAGE_PIXELS = 100_000_000  # refused above twice this
+
+
+def _open_image(path: str):
+    return Image.open(path, formats=IMAGE_FORMATS)
+
+
+def _open_pdf(path: str):
+    doc = fitz.open(path, filetype="pdf")
+    if not doc.is_pdf:
+        doc.close()
+        raise ValueError("This file is not a PDF.")
+    if doc.needs_pass:
+        doc.close()
+        raise ValueError("This PDF is locked with a password. Save an unlocked copy first.")
+    return doc
+
 # UI language code -> (tesseract code, easyocr code)
 LANGUAGES: dict[str, dict[str, str]] = {
     "en": {"name": "English", "tesseract": "eng", "easyocr": "en"},
@@ -236,7 +257,12 @@ class Settings:
         # Tesseract tuning (advanced)
         self.psm = _clamp_int(raw.get("psm"), 0, 13, 3)
         self.oem = _clamp_int(raw.get("oem"), 0, 3, 3)
-        self.whitelist = str(raw.get("whitelist") or "").strip()
+        # This becomes part of Tesseract's command line. On Windows quotes don't
+        # hold it together there, so a space would let someone add options of
+        # their own, such as one that overwrites a file. Hence no spaces at all.
+        self.whitelist = "".join(
+            c for c in str(raw.get("whitelist") or "")
+            if c.isprintable() and not c.isspace() and c not in "\"'\\")[:200]
         self.min_confidence = _clamp_float(raw.get("min_confidence"), 0, 100, 0)
 
         # Output extras
@@ -265,8 +291,7 @@ class Settings:
     def tesseract_config(self) -> str:
         cfg = f"--oem {self.oem} --psm {self.psm}"
         if self.whitelist:
-            safe = self.whitelist.replace('"', "")
-            cfg += f' -c tessedit_char_whitelist="{safe}"'
+            cfg += f" -c tessedit_char_whitelist={self.whitelist}"
         return cfg
 
     def to_dict(self) -> dict[str, Any]:
@@ -349,7 +374,6 @@ def _tesseract_status() -> dict[str, Any]:
         "version": version,
         "traineddata": installed,
         "languages": supported,
-        "cmd": TESSERACT_CMD or "tesseract",
     }
 
 
@@ -941,7 +965,7 @@ def process_stream(
     doc = None
     try:
         if is_pdf:
-            doc = fitz.open(path)
+            doc = _open_pdf(path)
             total_pages = doc.page_count
         else:
             total_pages = 1
@@ -1057,7 +1081,7 @@ def _process_page(doc, idx, s: Settings, engine_name, is_pdf, path) -> dict[str,
         if is_pdf:
             img, rendered_dpi = _render_page(doc[idx], s.dpi)
         else:
-            img = Image.open(path)
+            img = _open_image(path)
             try:
                 img = ImageOps.exif_transpose(img)
             except Exception:
@@ -1246,8 +1270,10 @@ def searchable_pdf(path: str, filename: str = "", settings=None) -> bytes:
     out = fitz.open()
 
     if is_pdf:
-        src = fitz.open(path)
+        src = _open_pdf(path)
         indices = parse_page_range(s.pages, src.page_count)
+        if len(indices) > MAX_PAGES:
+            raise ValueError(f"At most {MAX_PAGES} pages at a time. Choose a page range.")
         for idx in indices:
             page = src[idx]
             has_text = len(page.get_text().strip()) >= 12
@@ -1264,7 +1290,7 @@ def searchable_pdf(path: str, filename: str = "", settings=None) -> bytes:
                 out.insert_pdf(one)
         src.close()
     else:
-        img = Image.open(path)
+        img = _open_image(path)
         try:
             img = ImageOps.exif_transpose(img)
         except Exception:

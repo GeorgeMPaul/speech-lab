@@ -1,0 +1,44 @@
+name: Security
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  schedule:
+    - cron: "30 3 * * 1" # every Monday, 9:00 in India: new problems in old packages
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install the parts the tests need
+        shell: bash
+        run: |
+          grep -iE "^(fastapi|starlette|uvicorn|h11|httptools|anyio|pydantic|pydantic-core|python-multipart|cryptography|av|numpy|pillow|pymupdf|pytesseract|opencv-python-headless|phonemizer|faster-whisper|ctranslate2|onnxruntime)==" backend/requirements.txt > tests/some.txt
+          python -m venv .venv
+          [ -d .venv/Scripts ] && PY=.venv/Scripts/python || PY=.venv/bin/python
+          $PY -m pip install -q -r tests/some.txt pytest httpx2
+          $PY -m pytest -q -W ignore tests
+      - name: Run under a separate Windows account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/test_isolation.ps1
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 backend/check_updates.py

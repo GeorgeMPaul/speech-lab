@@ -5,21 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>People · Speech Elf</title>
 <meta name="description" content="Approve Speech Elf accounts.">
-<link rel="stylesheet" href="styles.css?v=20261226c">
+<link rel="stylesheet" href="styles.css?v=20261226d">
 
-<!-- Theme is applied before paint to avoid a flash of the wrong mode. -->
-<script>
-  (function () {
-    try {
-      var saved = localStorage.getItem("se-theme");
-      var theme = saved ||
-        (window.matchMedia &&
-         window.matchMedia("(prefers-color-scheme: dark)").matches
-          ? "dark" : "light");
-      document.documentElement.setAttribute("data-theme", theme);
-    } catch (e) {}
-  })();
-</script>
+<!-- Applied before paint to avoid a flash of the wrong mode. -->
+<script src="theme.js"></script>
 
 
 </head>
@@ -38,114 +27,17 @@
 
   <h2>Can sign in</h2>
   <ul id="users"></ul>
-  <p class="status">To remove someone, run this in the Speech Elf folder:
-     <code>.venv\Scripts\python backend\auth.py remove &lt;name&gt;</code></p>
+
+  <h2>Security</h2>
+  <p class="status" id="public"></p>
+  <ul id="warnings"></ul>
+  <div class="people-row">
+    <button type="button" class="btn" id="toggle-requests"></button>
+    <button type="button" class="btn" id="sign-out-all">Sign everyone out</button>
+  </div>
+  <p class="status" id="security-status" role="status"></p>
 </main>
 
-<script>
-  const el = (id) => document.getElementById(id);
-  const make = (tag, cls, text) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text) n.textContent = text;
-    return n;
-  };
-
-  async function api(url, body) {
-    const res = await fetch(url, body && {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (res.status === 401) { location.replace("/login.html"); throw new Error("Signed out."); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "That did not work.");
-    return data;
-  }
-
-  function card(r) {
-    const form = make("form", "login-card");
-    const what = make("p");
-    if (r.web) {
-      what.append(make("strong", "", r.name), " · ", make("strong", "", r.email),
-        ` asks for a new account with the username ${r.username}.`);
-    } else {
-      what.append(make("strong", "", r.username), r.reset
-        ? " asks to reset their login. Approving replaces their password and phone."
-        : " asks for a new account.");
-    }
-    const when = make("p", "status",
-      `${new Date(r.created * 1000).toLocaleString()} · ${r.web ? "asked on the website" : `from ${r.address}`}`);
-    const row = make("div", "people-row");
-    const code = make("input");
-    code.placeholder = "Approval code";
-    code.setAttribute("aria-label", `Approval code from ${r.username}`);
-    code.autocomplete = "off";
-    code.required = !r.web;
-    const yes = make("button", "btn primary", "Approve");
-    const no = make("button", "btn", "Refuse");
-    no.type = "button";
-    const err = make("p", "login-error");
-    err.setAttribute("role", "alert");
-    row.append(...(r.web ? [] : [code]), yes, no);
-    form.append(what, when);
-    if (r.web) {
-      yes.disabled = r.taken;
-      form.append(make("p", "", r.taken
-        ? "This username is already in use. Refuse, and ask them to choose another one."
-        : "Do you recognise this person and this exact email address? Anyone can type any name " +
-          "on the website. If you are unsure, refuse or ask them first."));
-      if (r.twice) form.append(make("p", "login-error",
-        "There is another request with this email address or username. Ask the person which " +
-        "one is theirs before you approve."));
-    }
-    form.append(row, err);
-    const decide = async (approve) => {
-      try {
-        await api("/api/people/decide", { id: r.id, approve, code: code.value });
-        el("next").classList.toggle("hidden", !(approve && r.web));
-        if (approve && r.web) {
-          const link = make("a", "link", "Tailscale machines");
-          link.href = "https://console.tailscale.com/admin/machines";
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          el("next").replaceChildren(`${r.username} is approved. Now let them in: open `, link,
-            ", click the menu beside this computer, choose Share and enter exactly ",
-            make("strong", "", r.email), ".");
-        }
-        await load();
-      } catch (e) { err.textContent = e.message; }
-    };
-    form.addEventListener("submit", (e) => { e.preventDefault(); decide(true); });
-    no.addEventListener("click", () => {
-      if (confirm(`Refuse the request for "${r.username}"?`)) decide(false);
-    });
-    return form;
-  }
-
-  async function load() {
-    try {
-      const { waiting, users } = await api("/api/people");
-      el("waiting").replaceChildren(...(waiting.length
-        ? waiting.map(card) : [make("p", "status", "No requests.")]));
-      el("users").replaceChildren(...users.map((u) => make("li", "",
-        u.username + (u.email ? ` · ${u.name}, ${u.email}` : "") + (u.admin ? " (approves others)" : "") + (u.ready ? "" : " (not set up yet)"))));
-    } catch (e) {
-      el("waiting").replaceChildren(make("p", "status error", e.message));
-    }
-  }
-
-  async function checkWebsite() {
-    const line = el("website");
-    line.textContent = "Checking the website for requests…";
-    try {
-      const { on, problem, new: found } = await api("/api/people/check", {});
-      line.textContent = !on ? "" : problem || "Checked the website for requests just now.";
-      line.classList.toggle("error", !!problem);
-      if (found) await load();
-    } catch (e) { line.textContent = ""; }
-  }
-  load().then(checkWebsite);
-</script>
+<script src="people.js?v=20261226d"></script>
 </body>
 </html>

@@ -33,10 +33,15 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+python backend\check_updates.py --weekly
 
 :installed
 if exist "C:\Program Files\eSpeak NG\libespeak-ng.dll" set "PHONEMIZER_ESPEAK_LIBRARY=C:\Program Files\eSpeak NG\libespeak-ng.dll"
 if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" set "TESSERACT_CMD=C:\Program Files\Tesseract-OCR\tesseract.exe"
+
+REM After windows\isolate.ps1, the app runs under its own Windows account.
+set "ELF=%ProgramData%\SpeechElf"
+if exist "%ELF%\serve.cmd" set "SPEECH_ELF_DATA=%ELF%\data"
 
 REM The first start asks for a username, a password and an authenticator app.
 python backend\auth.py setup
@@ -44,6 +49,8 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+
+if exist "%ELF%\serve.cmd" goto isolated
 
 cd backend
 echo.
@@ -53,3 +60,21 @@ echo.
 start "" http://localhost:8000
 uvicorn main:app --host 127.0.0.1 --port 8000
 pause
+exit /b
+
+:isolated
+schtasks /run /tn "Speech Elf" >nul
+if errorlevel 1 (
+    echo Speech Elf could not be started. Run windows\isolate.ps1 again.
+    pause
+    exit /b 1
+)
+echo.
+echo   Speech Elf is running under its own Windows account, at http://localhost:8000
+echo   It keeps running if you close this window. Press a key here to stop it.
+echo   If something is wrong, look in %ELF%\data\server.log
+echo.
+start "" http://localhost:8000
+pause >nul
+schtasks /end /tn "Speech Elf" >nul
+echo   Stopped.

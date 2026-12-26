@@ -47,7 +47,7 @@ class WebsiteError(Exception):
 
 def enabled() -> bool:
     # run-offline.bat promises not to contact the internet.
-    return KEY_FILE.exists() and not os.environ.get("HF_HUB_OFFLINE")
+    return KEY_FILE.exists() and not os.environ.get("HF_HUB_OFFLINE") and auth.requests_open()
 
 
 # ---------- keys ----------

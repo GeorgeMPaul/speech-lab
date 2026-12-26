@@ -48,7 +48,34 @@ function showPeople(who) {
   const link = $("people-link");
   if (!link) return;
   link.classList.toggle("hidden", !who.admin);
-  link.textContent = who.waiting ? `People (${who.waiting} waiting)` : "People";
+  link.textContent = "People" + (who.waiting ? ` (${who.waiting} waiting)` : "") +
+    (who.warning ? " ⚠" : "");
+  link.title = who.warning ? "Many wrong sign-in tries in the last day" : "Approve accounts and resets";
+}
+
+// Once per sign-in: when this name was last used, so that a stranger's use shows.
+function showLastSignIn({ before }) {
+  const box = $("last-sign-in");
+  if (!box || !before) return;
+  const key = "se-seen-" + before.time;
+  try { if (sessionStorage.getItem(key)) return; } catch {}
+  const text = document.createElement("span");
+  text.textContent = `You last signed in on ${new Date(before.time * 1000).toLocaleString()} ` +
+    `from ${before.address}.` + (before.failed
+      ? ` Since then there ${before.failed > 1 ? `were ${before.failed} wrong tries` : "was 1 wrong try"}` +
+        " on your name. If that wasn't you, tell the person who runs Speech Elf."
+      : " If that wasn't you, tell the person who runs Speech Elf.");
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "link";
+  ok.textContent = "OK";
+  ok.addEventListener("click", () => {
+    try { sessionStorage.setItem(key, "1"); } catch {}
+    box.classList.add("hidden");
+  });
+  box.classList.toggle("warn", before.failed > 0);
+  box.replaceChildren(text, " ", ok);
+  box.classList.remove("hidden");
 }
 
 // Uncover for the same person; start afresh if someone else has signed in.
@@ -657,6 +684,7 @@ async function restoreJobs() {
     const who = await (await fetch(API + "/api/me")).json();
     me = who.username;
     showPeople(who);
+    showLastSignIn(who);
   } catch { return; }
   if (logoutBtn) {
     logoutBtn.classList.remove("hidden");
