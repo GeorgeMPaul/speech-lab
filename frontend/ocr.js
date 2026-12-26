@@ -1,4 +1,4 @@
-/* Speech Elf — OCR tab.
+/* Speech Elf — Text extraction tab.
    Loaded after app.js, so the shared helpers ($, setStatus, readJson,
    downloadText, copyText, escapeHtml, btn, makeZip) are already defined. */
 
@@ -31,7 +31,7 @@
     })
     .catch((err) => {
       showWarning(
-        "Couldn't reach the OCR service: " + escapeHtml(err.message) +
+        "Couldn't reach the text extraction service: " + escapeHtml(err.message) +
         " — restart the app and try again."
       );
     });
@@ -75,7 +75,7 @@
 
     if (!caps.ok) {
       notes.unshift(
-        "<strong>No OCR engine is installed, so this tab can't run yet.</strong>"
+        "<strong>No text extraction engine is installed, so this tab can't run yet.</strong>"
       );
       $("btn-ocr").disabled = true;
     }
@@ -338,7 +338,7 @@
     const pending = jobs.filter((j) => j.status === "queued").length;
     const engineOk = caps && caps.ok;
     $("btn-ocr").disabled = running || !pending || !engineOk;
-    $("btn-ocr").textContent = pending > 1 ? `Run OCR on ${pending} files` : "Run OCR";
+    $("btn-ocr").textContent = pending > 1 ? `Extract text from ${pending} files` : "Extract text";
     $("btn-ocr-clear").classList.toggle("hidden", jobs.length === 0 || running);
     $("ocr-dz-file").textContent = jobs.length
       ? `${jobs.length} document${jobs.length > 1 ? "s" : ""} ready`
@@ -548,7 +548,7 @@
           fill.style.width = Math.round((p.current / p.total) * 100) + "%";
           status.textContent =
             `Page ${p.current} of ${p.total} · ` +
-            (evt.page.source === "digital" ? "text layer" : "OCR") +
+            (evt.page.source === "digital" ? "text layer" : "scan") +
             (evt.page.mean_confidence
               ? ` · ${evt.page.mean_confidence}% confidence` : "");
           appendPageToText(job, evt.page);
@@ -619,15 +619,15 @@
 
     const sourceLabel = {
       digital: "Digital · real text layer",
-      scanned: "Scanned · OCR",
-      mixed: "Mixed · part text, part OCR",
+      scanned: "Scanned",
+      mixed: "Mixed · part text, part scanned",
     }[d.source] || d.source;
 
     box.innerHTML =
       `<div class="ocr-stats">` +
         stat("Document", escapeHtml(sourceLabel), "") +
         stat("Engine", escapeHtml(d.engine || "text layer"),
-             `${d.digital_pages} digital · ${d.ocr_pages} OCR`) +
+             `${d.digital_pages} digital · ${d.ocr_pages} scanned`) +
         stat("Pages", d.pages_processed,
              d.pages_failed ? `${d.pages_failed} failed` : "") +
         stat("Words", d.word_count, `${d.line_count} lines · ${d.block_count} blocks`) +
@@ -664,7 +664,7 @@
       }
       const pre = p.preprocessing || {};
       const rows = [
-        ["Source", p.source === "digital" ? "Embedded text layer" : "OCR"],
+        ["Source", p.source === "digital" ? "Embedded text layer" : "Scanned page"],
         ["Engine", p.engine_detail || p.engine || "—"],
         ["Size", `${Math.round(p.width)} × ${Math.round(p.height)} ${p.coordinate_units}`],
         ["Resolution", p.dpi + " DPI"],
@@ -699,7 +699,7 @@
 
       return `<div class="ocr-page">
         <h4>Page ${p.index}
-          <span class="badge badge-${p.source}">${p.source === "digital" ? "text layer" : "OCR"}</span>
+          <span class="badge badge-${p.source}">${p.source === "digital" ? "text layer" : "scan"}</span>
         </h4>
         <table class="kv">${rows.map(([k, v]) =>
           `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(String(v))}</td></tr>`).join("")}
@@ -801,7 +801,7 @@
       if (p.preview) p.preview = "<base64 page image omitted from this view>";
     });
     view.innerHTML =
-      `<p class="meta">The complete OCR result. The .json download includes the
+      `<p class="meta">The complete result. The .json download includes the
         page images too.</p>
        <pre class="json-block">${escapeHtml(JSON.stringify(shown, null, 2))}</pre>`;
     view.dataset.filled = "1";
