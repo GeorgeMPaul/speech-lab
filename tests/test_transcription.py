@@ -134,3 +134,14 @@ def test_speech_packages_load_together():
     import sherpa_onnx
 
     assert onnxruntime.get_available_providers() and sherpa_onnx.FastClusteringConfig(num_clusters=2)
+
+
+def test_lines_keep_time_order_when_the_speaker_changes_after_several_pauses(monkeypatch):
+    monkeypatch.setattr(indic_conformer, "speech_chunks", lambda *_: [(0, 160000)])
+    monkeypatch.setattr(transcription, "find_pauses", lambda *_: [(1.0, 3.0), (4.0, 6.0), (6.2, 6.8)])
+    model = SimpleNamespace(words=lambda _: [(0.1, "ஒரு"), (7.0, "நாள்")])
+    lines = [e for e in transcription._conformer_ta_stream(
+        np.zeros(160000, np.float32), model, None, True, [(0.0, 1.0, 1), (6.8, 10.0, 2)])
+        if e["type"] == "segment"]
+    assert [(e["start"], e["end"], e["text"]) for e in lines] == [
+        (0.0, 1.0, "S1: ஒரு"), (6.8, 10.0, "S2: (2.0) (2.0) (0.6) நாள்")]
