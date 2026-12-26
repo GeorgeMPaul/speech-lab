@@ -13,6 +13,7 @@ import indic_conformer  # noqa: E402
 import marks  # noqa: E402
 import media  # noqa: E402
 import morphology  # noqa: E402
+import speakers  # noqa: E402
 import transcription  # noqa: E402
 
 
@@ -86,3 +87,50 @@ def test_verbatim_tamil_prefers_a_model_that_keeps_informal_words(monkeypatch, r
     monkeypatch.setattr(transcription, "model_status", lambda: [
         {"id": m, "available": m in ready} for m in transcription.MODEL_CHOICES])
     assert transcription._verbatim_choice(None, "ta") == (chosen, "ta")
+
+
+TWO_PEOPLE = [(0.0, 2.0, 1), (2.2, 4.0, 2), (4.1, 6.0, 1)]
+
+
+def test_a_new_speaker_starts_a_labelled_line(silences, monkeypatch):
+    monkeypatch.setattr(indic_conformer, "speech_chunks", lambda *_: [(0, 96000)])
+    model = SimpleNamespace(words=lambda _: [(0.1, "ஒரு"), (3.1, "நாள்"), (4.7, "ஆஹ்"), (5.0, "சரி")])
+    done = list(transcription._conformer_ta_stream(
+        np.zeros(96000, np.float32), model, None, False, TWO_PEOPLE))[-1]
+    assert done["text"] == "S1: ஒரு\nS2: நாள்\nS1: ஆஹ் சரி"
+    assert [u["speaker"] for u in morphology.split_utterances(done["text"])] == ["S1", "S2", "S1"]
+
+
+def test_whisper_lines_are_cut_where_the_speaker_changes():
+    words = [(0.5, " a"), (1.0, " b"), (3.0, " c"), (5.0, " d")]
+    assert [(who, [w for _, w in said]) for _, _, who, said in
+            transcription._by_speaker(0, 6, words, TWO_PEOPLE)] == [
+        (1, [" a", " b"]), (2, [" c"]), (1, [" d"])]
+
+
+def test_speakers_are_cut_apart_without_losing_sound():
+    audio, heard = np.arange(96000, dtype=np.float32), []
+    pieces = list(transcription._marked_pieces(
+        audio, [(0, 96000)], [(1.8, 2.4)], lambda clip: heard.append(clip) or "word", TWO_PEOPLE))
+    assert np.array_equal(np.concatenate(heard), audio)
+    assert [text for *_, text in pieces] == ["S1: word", "S2: (0.6) word", "S1: word"]
+
+
+def test_speakers_are_numbered_as_they_first_speak(monkeypatch):
+    asked = []
+
+    def find(_audio, count):
+        asked.append(count)
+        return [(0, 1, 2), (1, 2, 0), (2, 3, 2)] + ([(3, 4, 5), (4, 5, 7)] if not count else [])
+
+    monkeypatch.setattr(speakers, "_find", find)
+    assert [who for *_, who in speakers.turns(None)] == [1, 2, 1]
+    assert asked == [0, speakers.MOST]
+
+
+def test_speech_packages_load_together():
+    import onnx_asr  # noqa: F401
+    import onnxruntime
+    import sherpa_onnx
+
+    assert onnxruntime.get_available_providers() and sherpa_onnx.FastClusteringConfig(num_clusters=2)

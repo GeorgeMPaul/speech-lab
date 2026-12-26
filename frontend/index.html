@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261226m">
+<link rel="stylesheet" href="styles.css?v=20261226n">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261226m"></script>
+<script src="theme.js?v=20261226n"></script>
 </head>
 <body>
 
@@ -69,6 +69,7 @@
       <li>Choose the language and a model. For Tamil, compare more than one model, because each makes different mistakes. Greyed-out models aren’t installed.</li>
       <li><b>Verbatim</b> aims to keep what was said, as it was said. For Tamil, <b>Auto</b> then uses a model that keeps informal words, repeats and sounds such as “ah”. It writes English words in Tamil letters, often misspelt, and it can miss words. Always check it against the recording.</li>
       <li>In Verbatim, <b>(2.4)</b> marks a pause of 2.4 seconds. Pauses under half a second aren’t shown. Long sounds aren’t marked: add colons yourself where a sound is held, as in போ::றேன். Pauses and colons aren’t counted as words in Morphology.</li>
+      <li>If more than one person speaks, choose how many under <b>Speakers</b>. Each line then starts with a label: <b>S1</b> is whoever speaks first. Type a name such as Patient beside S1 to change it everywhere. The app can mix people up, above all in short replies or when they talk at once, so check the labels. To correct one line, change its label in the text.</li>
       <li><b>Plain</b> leaves pauses out, and <b>Auto</b> uses Whisper, which tends to turn informal Tamil into written Tamil.</li>
       <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The Indic models ignore it.</li>
       <li>Add your files. Each can be up to 200 MB.</li>
@@ -99,6 +100,16 @@
       <select id="tr-style">
         <option value="verbatim" selected>Verbatim · as spoken, with pauses</option>
         <option value="plain">Plain · no pauses</option>
+      </select>
+    </label>
+
+    <label class="field">
+      <span class="field-label">Speakers</span>
+      <select id="tr-people">
+        <option value="1" selected>1</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="0">Not sure</option>
       </select>
     </label>
 
@@ -433,14 +444,14 @@
 
 <footer class="site-foot"><p class="lp">for L.P</p></footer>
 
-<script src="notify.js?v=20261226m"></script>
-<script src="vault.js?v=20261226m"></script>
-<script src="docx.js?v=20261226m"></script>
-<script src="download.js?v=20261226m"></script>
-<script src="lines.js?v=20261226m"></script>
-<script src="timeline.js?v=20261226m"></script>
-<script src="replay.js?v=20261226m"></script>
-<script src="app.js?v=20261226m"></script>
-<script src="ocr.js?v=20261226m"></script>
+<script src="notify.js?v=20261226n"></script>
+<script src="vault.js?v=20261226n"></script>
+<script src="docx.js?v=20261226n"></script>
+<script src="download.js?v=20261226n"></script>
+<script src="lines.js?v=20261226n"></script>
+<script src="timeline.js?v=20261226n"></script>
+<script src="replay.js?v=20261226n"></script>
+<script src="app.js?v=20261226n"></script>
+<script src="ocr.js?v=20261226n"></script>
 </body>
 </html>

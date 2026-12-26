@@ -25,7 +25,7 @@ jobs:
       - name: Install the parts the tests need
         shell: bash
         run: |
-          grep -iE "^(fastapi|starlette|uvicorn|h11|httptools|anyio|pydantic|pydantic-core|python-multipart|cryptography|av|numpy|pillow|pymupdf|pytesseract|opencv-python-headless|phonemizer|faster-whisper|ctranslate2|onnxruntime)==" backend/requirements.txt > tests/some.txt
+          grep -iE "^(fastapi|starlette|uvicorn|h11|httptools|anyio|pydantic|pydantic-core|python-multipart|cryptography|av|numpy|pillow|pymupdf|pytesseract|opencv-python-headless|phonemizer|faster-whisper|ctranslate2|onnx-asr|onnxruntime|sherpa-onnx|sherpa-onnx-core)==" backend/requirements.txt > tests/some.txt
           python -m venv .venv
           [ -d .venv/Scripts ] && PY=.venv/Scripts/python || PY=.venv/bin/python
           $PY -m pip install -q -r tests/some.txt pytest httpx2

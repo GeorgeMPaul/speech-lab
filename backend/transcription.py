@@ -30,6 +30,7 @@ import indic_conformer_ta
 import indic_transcribe_local
 import marks
 import media
+import speakers
 import tanglish
 
 DEVICE = os.environ.get("WHISPER_DEVICE", "cpu")
@@ -200,6 +201,7 @@ def transcribe_stream(
     style: str = "formal",
     parts: list | None = None,
     verbatim: bool = False,
+    people: int = 1,
 ):
     """
     Transcribe an audio file, yielding events as work progresses so the
@@ -216,6 +218,9 @@ def transcribe_stream(
     verbatim: keep to what was said. Auto then uses a Tamil model for Tamil, and
     pauses are shown with their length in seconds, such as (2.4).
 
+    people: how many speak, 1 to 3, or 0 if not known. Unless it is 1, each line
+    has one speaker and starts with a label such as "S1: ".
+
     Yields dicts:
         {"type": "meta", "language", "language_probability", "duration", "model"}
         {"type": "segment", "start", "end", "text", "tanglish"}   (repeated)
@@ -226,20 +231,21 @@ def transcribe_stream(
         model, language = _verbatim_choice(audio_input, language)
     size = resolve_model(model, language)
     whisper = get_model(size)
+    spoken = speakers.turns(audio_input, people) if people != 1 else []
     if size == "indic-conformer-ta":
-        yield from _conformer_ta_stream(audio_input, whisper, parts, verbatim)
+        yield from _conformer_ta_stream(audio_input, whisper, parts, verbatim, spoken)
         return
     pauses = find_pauses(audio_input, parts) if verbatim else []
     if size in TAMIL_ONLY_MODELS:
         language = "ta"
     if size == "whisper-tamil":
-        yield from _whisper_tamil_stream(audio_input, whisper, hotwords, pauses)
+        yield from _whisper_tamil_stream(audio_input, whisper, hotwords, pauses, spoken)
         return
     if size == "indic-conformer":
-        yield from _conformer_stream(audio_input, whisper, pauses)
+        yield from _conformer_stream(audio_input, whisper, pauses, spoken)
         return
     if size == "indic-transcribe":
-        yield from _indic_transcribe_stream(audio_input, whisper, language, pauses)
+        yield from _indic_transcribe_stream(audio_input, whisper, language, pauses, spoken)
         return
 
     # "mix" = code-switched Tamil + English. Detect language per segment so a
@@ -305,7 +311,7 @@ def transcribe_stream(
     elif user_hotwords:
         kwargs["hotwords"] = user_hotwords
     kwargs["language"] = decode_language
-    if pauses:
+    if pauses or spoken:
         kwargs["word_timestamps"] = True
 
     segments_iter, info = whisper.transcribe(audio_input, **kwargs)
@@ -324,23 +330,25 @@ def transcribe_stream(
     tanglish_parts = []
     left = list(pauses)
     for seg in segments_iter:
-        text = seg.text.strip()
-        if left:
-            text = _mark_words([(w.start, w.word) for w in seg.words or []], left) or text
-        parts.append(text)
-        rom = tanglish.to_tanglish(text) if tanglish.has_tamil(text) else ""
-        if rom:
-            tanglish_parts.append(rom)
-        yield {
-            "type": "segment",
-            "start": round(seg.start, 2),
-            "end": round(seg.end, 2),
-            "text": text,
-            "tanglish": rom,
-        }
+        words = [(w.start, w.word) for w in seg.words or []]
+        for start, end, who, said in _by_speaker(seg.start, seg.end, words, spoken):
+            line = (_mark_words(said, left) if said else "") or text
+            line = speakers.label(who) + line
+            parts.append(line)
+            rom = tanglish.to_tanglish(line) if tanglish.has_tamil(line) else ""
+            if rom:
+                tanglish_parts.append(rom)
+            yield {
+                "type": "segment",
+                "start": round(start, 2),
+                "end": round(end, 2),
+                "text": line,
+                "tanglish": rom,
+            }
 
-    full_text = " ".join(parts)
-    full_tanglish = " ".join(tanglish_parts).strip()
+    between = "\n" if spoken else " "
+    full_text = between.join(parts)
+    full_tanglish = between.join(tanglish_parts).strip()
     # If detection found Tamil but per-segment didn't trigger, romanize whole.
     if not full_tanglish and tanglish.has_tamil(full_text):
         full_tanglish = tanglish.to_tanglish(full_text)
@@ -411,26 +419,48 @@ def _mark_words(words: list, left: list) -> str:
     return " ".join(text.split())
 
 
-def _marked_pieces(audio, chunks, pauses, transcribe):
+def _by_speaker(start: float, end: float, words: list, spoken: list):
+    """One line of words as (start, end, speaker, words), cut where the speaker
+    changes. Whole, and without a speaker, if nobody asked for speakers."""
+    if not spoken or not words:
+        yield start, end, speakers.at((start + end) / 2, spoken), words
+        return
+    said, who = [], speakers.at(words[0][0], spoken)
+    for at, word in words:
+        now = speakers.at(at, spoken)
+        if said and now != who:
+            yield start, at, who, said
+            start, said = at, []
+        who = now
+        said.append((at, word))
+    yield start, end, who, said
+
+
+def _marked_pieces(audio, chunks, pauses, transcribe, spoken=()):
     """Pieces for _piece_events from a model that gives no word times: each chunk
-    is cut in the middle of its pauses, so no sound is left out."""
-    left, waiting = list(pauses), ""
+    is cut in the middle of its pauses, and where the speaker changes, so no sound
+    is left out."""
+    cuts = sorted([((a + b) / 2, marks.pause(b - a)) for a, b in pauses]
+                  + [(at, "") for at in speakers.changes(spoken)])
+    waiting = ""
     for start, end in chunks:
-        cuts = []
-        while left and left[0][0] * 16000 < end:
-            cuts.append(left.pop(0))
-        for a, b in [*cuts, (None, None)]:
-            stop = end if a is None else min(end, max(start, int((a + b) * 8000)))
+        here = []
+        while cuts and cuts[0][0] * 16000 < end:
+            here.append(cuts.pop(0))
+        for at, mark in [*here, (None, "")]:
+            stop = end if at is None else min(end, max(start, int(at * 16000)))
+            if stop - start <= 1600 and at is not None and not mark:
+                continue  # too short to be a turn: it stays with the next piece
             text = transcribe(audio[start:stop]) if stop - start > 1600 else ""
             if text:
-                yield start, stop, f"{waiting} {text}".strip()
+                who = speakers.at((start + stop) / 32000, spoken)
+                yield start, stop, speakers.label(who) + f"{waiting} {text}".strip()
                 waiting = ""
-            if a is not None:
-                waiting = f"{waiting} {marks.pause(b - a)}".strip()
+            waiting = f"{waiting} {mark}".strip()
             start = stop
 
 
-def _conformer_ta_stream(audio, model, parts, verbatim):
+def _conformer_ta_stream(audio, model, parts, verbatim, spoken=()):
     """Small Tamil IndicConformer version of transcribe_stream. It gives the time
     of each word, so pauses go where they were and long ones start a new line."""
     def pieces():
@@ -440,23 +470,29 @@ def _conformer_ta_stream(audio, model, parts, verbatim):
         heard = [w for _, _, words in chunks for w in words]
         left = find_pauses(audio, parts, heard) if verbatim else []
         for start, end, words in chunks:
-            line = []
+            line, who = [], speakers.at(words[0][0], spoken) if words else None
             for at, word in words:
+                now = speakers.at(at, spoken)
+                if line and now != who:
+                    yield start, int(at * 16000), speakers.label(who) + " ".join(line)
+                    start, line = int(at * 16000), []
+                who = now
                 while left and sum(left[0]) / 2 <= at:
                     a, b = left.pop(0)
                     if line and b - a >= NEW_LINE_PAUSE_S:
-                        yield start, int(a * 16000), " ".join(line)
+                        yield start, int(a * 16000), speakers.label(who) + " ".join(line)
                         line = []
                     if not line:
                         start = max(start, int(b * 16000))
                     line.append(marks.pause(b - a))
                 line.append(word)
-            yield start, end, " ".join(line)
+            if line:
+                yield start, end, speakers.label(who) + " ".join(line)
 
-    yield from _piece_events("indic-conformer-ta", "ta", 1.0, audio, pieces())
+    yield from _piece_events("indic-conformer-ta", "ta", 1.0, audio, pieces(), spoken)
 
 
-def _whisper_tamil_stream(audio, model, hotwords: str | None, pauses=()):
+def _whisper_tamil_stream(audio, model, hotwords: str | None, pauses=(), spoken=()):
     """Tamil Whisper version of transcribe_stream: same events, Tamil only.
 
     This fine-tune drops speech when it is given Whisper's usual 30 s windows
@@ -475,20 +511,20 @@ def _whisper_tamil_stream(audio, model, hotwords: str | None, pauses=()):
         return " ".join(x.text.strip() for x in segs).strip()
 
     chunks = indic_conformer.speech_chunks(audio, VAD_THRESHOLD, WHISPER_TAMIL_PIECE_S)
-    pieces = (_marked_pieces(audio, chunks, pauses, transcribe) if pauses else
+    pieces = (_marked_pieces(audio, chunks, pauses, transcribe, spoken) if pauses or spoken else
               ((a, b, transcribe(audio[a:b])) for a, b in chunks))
-    yield from _piece_events("whisper-tamil", "ta", 1.0, audio, pieces)
+    yield from _piece_events("whisper-tamil", "ta", 1.0, audio, pieces, spoken)
 
 
-def _conformer_stream(audio, model, pauses=()):
+def _conformer_stream(audio, model, pauses=(), spoken=()):
     """IndicConformer version of transcribe_stream: same events, Tamil only."""
     chunks = indic_conformer.speech_chunks(audio, VAD_THRESHOLD)
-    pieces = (_marked_pieces(audio, chunks, pauses, model.transcribe) if pauses else
+    pieces = (_marked_pieces(audio, chunks, pauses, model.transcribe, spoken) if pauses or spoken else
               ((a, b, model.transcribe(audio[a:b])) for a, b in chunks))
-    yield from _piece_events("indic-conformer", "ta", 1.0, audio, pieces)
+    yield from _piece_events("indic-conformer", "ta", 1.0, audio, pieces, spoken)
 
 
-def _indic_transcribe_stream(audio, model, language: str | None, pauses=()):
+def _indic_transcribe_stream(audio, model, language: str | None, pauses=(), spoken=()):
     """Indic-Transcribe version of transcribe_stream: same events."""
     prob = 1.0
     if language == "mix":
@@ -497,12 +533,12 @@ def _indic_transcribe_stream(audio, model, language: str | None, pauses=()):
         language, prob = model.identify(audio)
     pieces = (_marked_pieces(
         audio, indic_conformer.speech_chunks(audio, VAD_THRESHOLD, indic_transcribe_local.MAX_PIECE_S),
-        pauses, lambda clip: model.transcribe(clip, language)) if pauses else
+        pauses, lambda clip: model.transcribe(clip, language), spoken) if pauses or spoken else
         model.pieces(audio, language, VAD_THRESHOLD))
-    yield from _piece_events("indic-transcribe", language, prob, audio, pieces)
+    yield from _piece_events("indic-transcribe", language, prob, audio, pieces, spoken)
 
 
-def _piece_events(name, language, prob, audio, pieces, rate=16000):
+def _piece_events(name, language, prob, audio, pieces, spoken=(), rate=16000):
     """Turn (start sample, end sample, text) pieces into the stream's events."""
     yield {
         "type": "meta",
@@ -526,7 +562,8 @@ def _piece_events(name, language, prob, audio, pieces, rate=16000):
             "text": text,
             "tanglish": rom,
         }
-    yield {"type": "done", "text": " ".join(parts), "tanglish": " ".join(rom_parts)}
+    between = "\n" if spoken else " "  # a speaker's label starts a line
+    yield {"type": "done", "text": between.join(parts), "tanglish": between.join(rom_parts)}
 
 
 def transcribe_file(

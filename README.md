@@ -13,6 +13,8 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    or large-v3, or one of four [Tamil and Indic models](#tamil-and-indic-models).
    **Verbatim** style, the default, aims to keep informal Tamil, repeats and fillers, and
    shows pauses with their length, such as `(2.4)`. **Plain** leaves pauses out.
+   For recordings with two or three people, **Speakers** labels each line `S1`, `S2` or
+   `S3`, and a name typed once changes them all.
    Auto uses the Whisper model set in `config.env`, except for Tamil in Verbatim style.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
    version. Download as Word (`.docx`), PDF or text, with your corrections or
@@ -375,6 +377,16 @@ download has no `tokenizer.json`; save one there first with
 ct2-transformers-converter --model <download folder> --output_dir backend/models/whisper-tamil-large-v2 --copy_files tokenizer.json preprocessor_config.json --quantization float16
 ```
 
+### Telling speakers apart
+
+This needs two small models (about 32 MB) in `backend/models/speakers/`. Voices are
+compared only within one recording, and nothing about a voice is kept.
+
+| Save as | Download | SHA-256 |
+|---|---|---|
+| `segmentation.onnx` | `model.onnx` from [sherpa-onnx-pyannote-segmentation-3-0.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models) (pyannote segmentation 3.0, MIT) | `220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079` |
+| `voices.onnx` | [wespeaker_en_voxceleb_resnet34_LM.onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) (WeSpeaker, CC BY 4.0) | `ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b` |
+
 ### Comparing the models
 
 ```
@@ -402,6 +414,7 @@ speech-lab/
 │   ├── check_updates.py   # security updates for the packages
 │   ├── website.py         # collects accounts asked for on a public website (optional)
 │   ├── marks.py           # pause and long-sound marks, kept out of word counts
+│   ├── speakers.py        # tells up to three speakers apart
 │   ├── transcription.py   # faster-whisper wrapper (lazy-loaded models)
 │   ├── ipa.py             # phonemizer/espeak-ng wrapper, Tamil auto-detect
 │   ├── tanglish.py        # Tamil → Tanglish romanization
@@ -439,7 +452,7 @@ speech-lab/
 
 | Method | Path              | Body                                  | Returns |
 |--------|-------------------|---------------------------------------|---------|
-| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, `verbatim` (true/false), optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
+| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, `verbatim` (true/false), `people` (1 to 3, 0 if not known), optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
 | POST   | `/api/dictate`    | multipart: `file` (short mic clip), `language`, `hotwords` | `{text, language, tanglish}` |
 | POST   | `/api/audio` | multipart: `file`, `kind` (`mp3`/`wav`), `start`, `end` | the kept parts as one audio file |
 | POST   | `/api/transcript/pdf` | JSON: `{items: [{title, about, text, tanglish}]}` | PDF |
