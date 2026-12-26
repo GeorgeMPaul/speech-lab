@@ -13,6 +13,7 @@ let vaultKey = null;
 // on screen isn't lost, and the next person at this computer can't read it.
 function showSignedOut() {
   if ($("signed-out")) return;
+  for (const open of document.querySelectorAll("dialog[open]")) open.close();
   const cover = document.createElement("div");
   cover.id = "signed-out";
   cover.setAttribute("role", "alert");
@@ -36,33 +37,50 @@ function showPeople(who) {
   const link = $("people-link");
   if (!link) return;
   link.classList.toggle("hidden", !who.admin);
-  link.textContent = "People" + (who.waiting ? ` (${who.waiting} waiting)` : "") +
-    (who.warning ? " ⚠" : "");
-  link.title = who.warning ? "Many wrong sign-in tries in the last day" : "Approve accounts and resets";
+  const badge = (cls, text) => {
+    const b = document.createElement("span");
+    b.className = "count " + cls;
+    b.textContent = text;
+    return b;
+  };
+  link.replaceChildren("People",
+    ...(who.waiting ? [badge("", who.waiting)] : []),
+    ...(who.warning ? [badge("bad", "!")] : []));
+  link.title = [who.waiting && `${who.waiting} waiting for approval`,
+    who.warning && "Many wrong sign-in tries in the last day"].filter(Boolean).join(". ") ||
+    "Approve accounts and resets";
+  link.setAttribute("aria-label", "People. " + link.title);
+}
+
+// "today at 6:58 PM", or the date for anything older than yesterday.
+function dayAndTime(seconds) {
+  const d = new Date(seconds * 1000), now = new Date();
+  const ago = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).toDateString();
+  const day = d.toDateString() === ago(0) ? "today"
+    : d.toDateString() === ago(1) ? "yesterday"
+    : "on " + d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  return `${day} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 // Once per sign-in: when this name was last used, so that a stranger's use shows.
+// It stays in the page until it is closed.
 function showLastSignIn({ before }) {
   const box = $("last-sign-in");
   if (!box || !before) return;
   const key = "se-seen-" + before.time;
   try { if (sessionStorage.getItem(key)) return; } catch {}
-  const text = document.createElement("span");
-  text.textContent = `You last signed in on ${new Date(before.time * 1000).toLocaleString()} ` +
-    `from ${before.address}.` + (before.failed
-      ? ` Since then there ${before.failed > 1 ? `were ${before.failed} wrong tries` : "was 1 wrong try"}` +
-        " on your name. If that wasn't you, tell the administrator."
-      : " If that wasn't you, tell the administrator.");
-  const ok = document.createElement("button");
-  ok.type = "button";
-  ok.className = "link";
-  ok.textContent = "OK";
-  ok.addEventListener("click", () => {
+  const when = dayAndTime(before.time), n = before.failed;
+  const onClose = () => {
     try { sessionStorage.setItem(key, "1"); } catch {}
     box.classList.add("hidden");
-  });
-  box.classList.toggle("warn", before.failed > 0);
-  box.replaceChildren(text, " ", ok);
+  };
+  box.replaceChildren(n
+    ? noteCard(`They came after your last sign-in, ${when} from ${before.address}. ` +
+        "If that wasn't you, tell the administrator.",
+      { kind: "warn", title: `${n} wrong sign-in ${n > 1 ? "tries" : "try"} on your name`,
+        close: "OK", onClose })
+    : noteCard(`From ${before.address}. If that wasn't you, tell the administrator.`,
+      { title: `You last signed in ${when}`, close: "OK", onClose }));
   box.classList.remove("hidden");
 }
 
@@ -169,6 +187,7 @@ document.querySelectorAll(".tab").forEach((tab) => {
 function setStatus(el, msg, isError = false) {
   el.textContent = msg;
   el.classList.toggle("error", isError);
+  el.classList.toggle("working", !isError && msg.includes("…"));
 }
 
 /* Parse a response as JSON, but fall back to a readable message if the
@@ -521,10 +540,14 @@ async function processQueue() {
 
   running = false;
   const errors = jobs.filter((j) => j.status === "error").length;
-  setStatus(
-    $("tr-status"),
-    errors ? `Finished — ${done} done, ${errors} failed.` : `All ${done} done.`
-  );
+  setStatus($("tr-status"), "");
+  if (errors) {
+    notify(`${done} done, ${errors} failed. The reason is beside each recording.`,
+      { kind: "error", title: "Some recordings weren't transcribed" });
+  } else if (done) {
+    notify("Listen again and correct the text before you use it.",
+      { kind: "success", title: done > 1 ? `${done} transcripts are ready` : "Your transcript is ready" });
+  }
   updateControls();
 }
 
@@ -690,10 +713,11 @@ function updateControls() {
 
 btnClear.addEventListener("click", async () => {
   if (running) return;
-  if (jobs.length && !confirm(
-    "Clear all recordings and transcripts? This permanently deletes the saved " +
-    "copies on this computer and can't be undone."
+  if (jobs.length && !await ask(
+    "This permanently deletes the saved copies on this computer and can't be undone.",
+    { title: "Clear all recordings and transcripts?", yes: "Clear all", danger: true }
   )) return;
+  if (running) return; // started while the question was open
   for (const j of jobs) if (j._url) URL.revokeObjectURL(j._url);
   jobs = [];
   jobsBox.innerHTML = "";
@@ -719,16 +743,18 @@ async function restoreJobs() {
   try {
     vaultKey = await Vault.keyFor(me);
     if (!vaultKey) {
-      setStatus($("tr-status"), "New transcripts won't be saved in this browser until " +
-        "you sign out and in again.");
+      notify("Sign out and in again to have them saved in this browser.",
+        { kind: "warn", title: "New transcripts won't be saved" });
       return;
     }
     ({ records, locked, lastId } = await Vault.all(me, vaultKey));
+    nextId = Math.max(nextId, lastId + 1); // before the page can add anything
     const old = await Vault.oldCount();
-    if (old && confirm(
-      `This browser holds ${old} recording${old > 1 ? "s" : ""} saved before each ` +
-      "person had their own login.\n\nOK: they are mine. Lock them to my account.\n" +
-      "Cancel: they are not mine, or I'm not sure. Leave them for their owner."
+    if (old && await ask(
+      "They were saved before each person had their own login. If they are yours, they will be " +
+      "locked to your account. If not, or if you aren't sure, leave them for their owner.",
+      { title: `Are the ${old > 1 ? old + " older recordings" : "older recording"} in this browser yours?`,
+        yes: old > 1 ? "They are mine" : "It is mine", no: "Not mine, or not sure" }
     )) {
       await Vault.claimOld(me, vaultKey, Math.max(lastId + 1, nextId));
       ({ records, locked, lastId } = await Vault.all(me, vaultKey));
@@ -737,8 +763,8 @@ async function restoreJobs() {
   nextId = Math.max(nextId, lastId + 1);
   for (const r of records) _mediaSaved.add(r.id);
   if (locked) {
-    setStatus($("tr-status"), `${locked} saved transcript${locked > 1 ? "s were" : " was"} ` +
-      "locked with an earlier key and can't be opened.");
+    notify(`${locked > 1 ? "They were" : "It was"} locked with an earlier key.`,
+      { kind: "warn", title: `${locked} saved transcript${locked > 1 ? "s" : ""} can't be opened` });
   }
   if (!records.length) return;
   records.sort((a, b) => a.id - b.id);
@@ -766,7 +792,8 @@ async function restoreJobs() {
     renderJobCard(job);
   }
   if (!locked) {
-    setStatus($("tr-status"), `Restored ${records.length} saved transcript${records.length > 1 ? "s" : ""}.`);
+    notify(`${records.length} saved transcript${records.length > 1 ? "s are" : " is"} back on the page.`,
+      { kind: "success" });
   }
   updateControls();
 }
@@ -1226,6 +1253,7 @@ async function startWhisperDictation(inst) {
   const SPEECH_RMS = 0.02;   // above this = definitely speech
 
   let finalized = "";
+  let problem = ""; // stays on screen once dictation ends
   let chain = Promise.resolve(); // clips are transcribed in order
   let recorder = null;
   let segStart = 0;
@@ -1261,10 +1289,11 @@ async function startWhisperDictation(inst) {
           inst.target.update(finalized);
         }
       })
-      .catch((err) => setStatus(inst.status, err.message, true))
+      .catch((err) => { problem = err.message; setStatus(inst.status, problem, true); })
       .finally(() => {
         inst._pending--;
         if (inst.active) refreshStatus();
+        else if (!inst._pending && problem) setStatus(inst.status, problem, true);
         else if (!inst._pending)
           setStatus(inst.status, finalized ? "Done." : "No speech detected.");
       });

@@ -485,9 +485,14 @@
 
     running = false;
     const errors = jobs.filter((j) => j.status === "error").length;
-    setStatus($("ocr-status"),
-      errors ? `Finished — ${done - errors} done, ${errors} failed.`
-             : `All ${done} document${done > 1 ? "s" : ""} done.`);
+    setStatus($("ocr-status"), "");
+    if (errors) {
+      notify(`${jobs.length - errors} done, ${errors} failed. The reason is beside each document.`,
+        { kind: "error", title: "Some documents weren't read" });
+    } else {
+      notify("Check the words marked as low confidence before you use it.",
+        { kind: "success", title: done > 1 ? `${done} documents are read` : "Your document is read" });
+    }
     updateControls();
   }
 

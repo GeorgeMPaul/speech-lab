@@ -71,26 +71,28 @@ function card(r, isPublic) {
           ", click the menu beside this computer, choose Share and enter exactly ",
           make("strong", "", r.email), ".");
       }
+      if (!(approve && r.web)) {
+        notify(approve
+          ? `Tell them they can sign in now${r.reset ? " with their new password" : ""}.`
+          : "They haven't been told. There are no emails.",
+        { kind: approve ? "success" : "info", title: `${r.username} is ${approve ? "approved" : "refused"}` });
+      }
       await load();
     } catch (e) { err.textContent = e.message; }
   };
   form.addEventListener("submit", (e) => { e.preventDefault(); decide(true); });
-  no.addEventListener("click", () => {
-    if (confirm(`Refuse the request for "${r.username}"?`)) decide(false);
+  no.addEventListener("click", async () => {
+    if (await ask("They can ask again later.", { title: `Refuse the request for "${r.username}"?`,
+      yes: "Refuse", danger: true })) decide(false);
   });
   return form;
 }
 
 async function act(url, body, done) {
-  const line = el("security-status");
   try {
-    line.textContent = done(await api(url, body));
-    line.classList.remove("error");
+    notify(done(await api(url, body)), { kind: "success" });
     await load();
-  } catch (e) {
-    line.textContent = e.message;
-    line.classList.add("error");
-  }
+  } catch (e) { notify(e.message, { kind: "error" }); }
 }
 
 function showSecurity(open, w, isPublic) {
@@ -110,6 +112,7 @@ function showSecurity(open, w, isPublic) {
   }
   el("warnings").replaceChildren(...(lines.length ? lines : ["Nothing unusual in the last 7 days."])
     .map((t) => make("li", "", t)));
+  el("warnings").classList.toggle("notice", lines.length > 0);
   const btn = el("toggle-requests");
   btn.textContent = open ? "Stop new requests" : "Allow new requests";
   btn.onclick = () => act("/api/people/requests", { open: !open }, (r) => r.open
@@ -117,10 +120,11 @@ function showSecurity(open, w, isPublic) {
     : "Nobody can ask for an account or a reset until you allow it again.");
 }
 
-el("sign-out-all").addEventListener("click", () => {
-  if (confirm("Sign everyone out, yourself included? Transcriptions in progress may be lost.")) {
+el("sign-out-all").addEventListener("click", async () => {
+  if (await ask("That includes you. Transcriptions in progress may be lost.",
+    { title: "Sign everyone out?", yes: "Sign everyone out", danger: true })) {
     api("/api/people/sign-out-all", {}).then(() => location.replace("/login.html"),
-      (e) => { el("security-status").textContent = e.message; });
+      (e) => notify(e.message, { kind: "error" }));
   }
 });
 
@@ -136,9 +140,9 @@ async function load() {
       if (!u.admin) {
         const btn = make("button", "link", "Remove");
         btn.type = "button";
-        btn.addEventListener("click", () => {
-          if (confirm(`Remove "${u.username}"? They are signed out at once and can't sign in ` +
-                      "again unless you approve a new account.")) {
+        btn.addEventListener("click", async () => {
+          if (await ask("They are signed out at once and can't sign in again unless you approve " +
+            "a new account.", { title: `Remove "${u.username}"?`, yes: "Remove", danger: true })) {
             act("/api/people/remove", { username: u.username }, () => `${u.username} is removed.`);
           }
         });
@@ -154,11 +158,13 @@ async function load() {
 async function checkWebsite() {
   const line = el("website");
   line.textContent = "Checking the website for requests…";
+  line.classList.add("working");
   try {
     const { on, problem, new: found } = await api("/api/people/check", {});
     line.textContent = !on ? "" : problem || "Checked the website for requests just now.";
     line.classList.toggle("error", !!problem);
     if (found) await load();
   } catch (e) { line.textContent = ""; }
+  line.classList.remove("working");
 }
 load().then(checkWebsite);

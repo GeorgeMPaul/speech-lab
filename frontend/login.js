@@ -44,10 +44,12 @@ function askForKey(username, password, vault) {
   return new Promise((done, fail) => {
     page.addEventListener("submit", async (e) => {
       e.preventDefault();
+      err.classList.add("working");
       err.textContent = "Checking…";
       try {
         const updated = await Vault.recover(
           username, document.getElementById("recovery-typed").value, password, vault);
+        err.classList.remove("working");
         if (!updated) {
           err.textContent = "That key doesn't fit. Check each letter and number.";
           return;
@@ -56,10 +58,12 @@ function askForKey(username, password, vault) {
         done(true);
       } catch (x) { fail(x); }
     });
+    const sure = document.getElementById("lose-key");
     document.getElementById("recovery-lost").addEventListener("click", () => {
-      if (confirm("Without the key, your earlier saved recordings and transcripts can " +
-                  "never be opened again.\n\nGive them up and start with a new key?")) done(false);
+      sure.returnValue = "";
+      sure.showModal();
     });
+    sure.addEventListener("close", () => { if (sure.returnValue === "yes") done(false); });
   });
 }
 

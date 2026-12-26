@@ -399,6 +399,7 @@ speech-lab/
 │   ├── account.html       # ask for an account or a reset
 │   ├── people.html        # approve requests
 │   ├── theme.js           # dark or light, and the button that switches
+│   ├── notify.js          # notifications and questions
 │   ├── vault.js           # encrypts each person's saved copies in the browser
 │   ├── fonts/             # lettering, served locally (SIL Open Font License)
 │   ├── styles.css
