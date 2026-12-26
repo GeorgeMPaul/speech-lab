@@ -18,7 +18,7 @@ async function api(url, body) {
   return data;
 }
 
-function card(r) {
+function card(r, isPublic) {
   const form = make("form", "login-card");
   const what = make("p");
   if (r.web) {
@@ -59,7 +59,10 @@ function card(r) {
     try {
       await api("/api/people/decide", { id: r.id, approve, code: code.value });
       el("next").classList.toggle("hidden", !(approve && r.web));
-      if (approve && r.web) {
+      if (approve && r.web && isPublic) {
+        el("next").replaceChildren(`${r.username} is approved. Tell them at `,
+          make("strong", "", r.email), ` that they can sign in at ${location.origin}.`);
+      } else if (approve && r.web) {
         const link = make("a", "link", "Tailscale machines");
         link.href = "https://console.tailscale.com/admin/machines";
         link.target = "_blank";
@@ -126,7 +129,7 @@ async function load() {
     const { waiting, users, open, warnings, public: isPublic } = await api("/api/people");
     showSecurity(open, warnings, isPublic);
     el("waiting").replaceChildren(...(waiting.length
-      ? waiting.map(card) : [make("p", "status", "No requests.")]));
+      ? waiting.map((r) => card(r, isPublic)) : [make("p", "status", "No requests.")]));
     el("users").replaceChildren(...users.map((u) => {
       const li = make("li", "", u.username + (u.email ? ` · ${u.name}, ${u.email}` : "") +
         (u.admin ? " (approves others)" : "") + (u.ready ? "" : " (not set up yet)") + " ");

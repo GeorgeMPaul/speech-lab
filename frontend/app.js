@@ -3,18 +3,6 @@
 const $ = (id) => document.getElementById(id);
 const API = ""; // same origin
 
-/* ---------------- Theme (light / dark) ---------------- */
-
-const themeToggle = $("theme-toggle");
-if (themeToggle) {
-  themeToggle.addEventListener("click", () => {
-    const root = document.documentElement;
-    const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    root.setAttribute("data-theme", next);
-    try { localStorage.setItem("se-theme", next); } catch {}
-  });
-}
-
 /* ---------------- Login session ---------------- */
 
 // Who this page belongs to, and the key to their saved copies (see vault.js).
@@ -63,8 +51,8 @@ function showLastSignIn({ before }) {
   text.textContent = `You last signed in on ${new Date(before.time * 1000).toLocaleString()} ` +
     `from ${before.address}.` + (before.failed
       ? ` Since then there ${before.failed > 1 ? `were ${before.failed} wrong tries` : "was 1 wrong try"}` +
-        " on your name. If that wasn't you, tell the person who runs Speech Elf."
-      : " If that wasn't you, tell the person who runs Speech Elf.");
+        " on your name. If that wasn't you, tell the administrator."
+      : " If that wasn't you, tell the administrator.");
   const ok = document.createElement("button");
   ok.type = "button";
   ok.className = "link";

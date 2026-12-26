@@ -1,12 +1,13 @@
 # Speech Elf
 
-A private web app for a speech therapist. Runs on your own computer (Windows or
-Mac), with a personal login for each user. Four tools:
+A private web app for speech-language pathologists (SLPs). Runs on your own computer
+(Windows or Mac), with a personal login for each user. Four tools:
 
 1. **Transcribe** — upload one or many audio files (Tamil or English) at once.
    Each file is transcribed in turn, its transcript streaming in live, and each
-   gets its own editable, downloadable text. **Pick the accuracy model per file**
-   (small / medium / large; Auto uses large for Tamil, medium for English).
+   gets its own editable, downloadable text. **Pick the model**: Whisper small, medium
+   or large-v3, or one of three [Tamil and Indic models](#tamil-and-indic-models).
+   Auto uses the Whisper model set in `config.env`.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
    version. Download individually or all together as a `.zip`. Powered by
    [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running locally.
@@ -51,7 +52,8 @@ text appears as you talk and nothing leaves the machine. Works in any browser.
 Set `DICTATION_MODEL=small|medium|large` to trade speed for accuracy
 (default `small`).
 
-The interface is themeable (light / dark) with a calm, artsy "voice clinic" look.
+Each tab has a short **How to use this**, closed until you open it. The app starts in
+dark mode; the sun or moon button switches, and the browser remembers the choice.
 
 **Privacy:** audio, text and documents are processed only on this machine. No
 cloud APIs, no API keys, no recurring cost. Internet is needed once to install
@@ -83,7 +85,8 @@ a phone with an authenticator app such as Google Authenticator.
 8. Try a short recording without patient data. The speech model (about 3 GB)
    finishes downloading before the first transcript appears.
 
-**Each time:** double-click `run.bat` and keep its window open. Close it to stop.
+**Each time:** double-click `run.bat` and keep its window open. Close it to stop. (Under
+its own Windows account, press a key in the window instead; see [Security](#security).)
 
 **With no internet at all:** use `run-offline.bat`. Use each model once with
 `run.bat` first, so that it is on the computer.
@@ -169,13 +172,24 @@ Loaded automatically by `run.bat`. Key settings:
 
 ## Using it from another device
 
-`run.bat` keeps Speech Elf on this computer only.
+On its own, `run.bat` serves this computer only. [Tailscale](https://tailscale.com)
+can give it an address (yours will differ), <https://your-computer.your-tailnet.ts.net>,
+in one of two ways. Either way, traffic is encrypted all the way to this computer, so no
+company in between can read it. The address works while Tailscale and Speech Elf are both
+running, and everyone still needs a Speech Elf account that you approve.
 
-**Private network (Tailscale), for real work.** Traffic is encrypted from the
-person's device to this computer, so no company in between can read it.
+| | Private network | Open to the internet (Funnel) |
+|---|---|---|
+| Who can open the sign-in page | People you share this computer with in Tailscale | Anyone |
+| What they install | Tailscale | Nothing |
+| Turn it on | `go-private.bat` | `go-public.bat` |
 
-Address (yours will differ): <https://your-computer.your-tailnet.ts.net>. It works whenever Tailscale
-and `run.bat` are both running.
+**Open to the internet.** Read [Security](#security) first. `go-public.bat` needs the
+separate Windows account and asks you to type PUBLIC. Until it has run, Speech Elf refuses
+every visitor who comes from the internet, even if Funnel itself is on. Then send people the
+address: they choose **Create an account**, and you approve them under **People**.
+
+**Private network**
 
 - **Let someone in:** [Tailscale machines](https://console.tailscale.com/admin/machines) →
   the menu beside this computer → **Share** → enter their email. They install Tailscale
@@ -184,12 +198,8 @@ and `run.bat` are both running.
   Tailscale access rules (`autogroup:shared`, `tcp:443`).
 - **Take access away:** the same **Share** window → **Revoke invite**, and
   `auth.py remove <name>`.
-- **Check it is private:** `tailscale serve status` must say `tailnet only`. If it says
-  `Funnel on`, it is open to the internet; `tailscale serve --bg 8000` makes it private.
-
-**Open to the internet (Tailscale Funnel).** Off unless you turn it on: Speech Elf
-refuses every visitor who comes from the internet until `go-public.bat` has run, even
-if Funnel itself is on. See [Security](#security) first.
+- **Check which one is on:** the **People** page says so. `tailscale serve status` shows
+  `tailnet only` or `Funnel on`.
 
 ## User accounts
 
@@ -205,8 +215,8 @@ this computer as well as from outside. The first account is made when
 - **Approving:** open **People** at the top of the app. It shows how many requests
   are waiting; there are no emails. Speak to the person, type the code they give
   you, and approve. The code proves the request is really theirs.
-- **Asked on the website:** see below. These requests show a name and email address
-  instead of a code.
+- **Asked on a public website (optional):** see below. These requests show a name and
+  email address instead of a code.
 - **If the approver is locked out:** run `add` with their name on this computer.
 
 ```
@@ -222,7 +232,9 @@ If Speech Elf runs under its own Windows account, type
 
 People can ask for an account on a website before they can reach this computer.
 This is off unless `website.key` exists, so a copy you run for yourself never
-contacts a website.
+contacts a website. It also can't work while Speech Elf runs under its own Windows account,
+which blocks outgoing connections, and it isn't needed once the sign-in page is public: people
+then create their account in the app.
 
 - **What the website sees:** nothing readable. The visitor's browser hashes the
   password, makes the authenticator key and encrypts it all for this computer
@@ -232,7 +244,8 @@ contacts a website.
   when **People** is opened. It signs each call (Ed25519), saves the requests here and
   then deletes them there. Nothing connects in. `run-offline.bat` never does this.
 - **Approving:** there is no approval code, so approve only a person *and* an exact
-  email address you recognise. Then share this computer with that address in Tailscale.
+  email address you recognise. On a private network, then share this computer with that
+  address in Tailscale.
 - **Limits:** such a request can only become a new account. It can't reset a login or
   replace an existing name.
 - **What you rely on:** the website supplies the encrypting page, so whoever can change
@@ -276,13 +289,16 @@ powershell -ExecutionPolicy Bypass -File windows\isolate.ps1
 
 From then on `run.bat` starts Speech Elf as the Windows user `SpeechElf`, which can't open
 your private files, change the program or connect out. Use every model once before
-this. `-Undo` at the end of the command reverses it. Files outside your own user folder
+this, and run it again after you add a model or move the folder. Closing the `run.bat`
+window then doesn't stop Speech Elf: press a key in that window, or run
+`schtasks /end /tn "Speech Elf"`. For Tamil pages in OCR, use Tesseract unless EasyOCR's
+Tamil model was downloaded before. `-Undo` at the end of the command reverses it. Files outside your own user folder
 that every user of the computer may read, on a second drive for example, stay readable.
 
 **Before `go-public.bat`:** have someone independent test the app, make sure your ethics
 approval covers a public sign-in page, turn on BitLocker, and keep the computer updated.
 
-**Turn public access off at once:** `go-private.bat`. To stop everything, stop `run.bat`.
+**Turn public access off at once:** `go-private.bat`. To stop everything, press a key in the `run.bat` window.
 
 **See what is going on:** the **People** page lists wrong tries, blocks and sign-ins
 from new addresses in the last 7 days, and can remove a person, sign everyone out and
@@ -372,12 +388,14 @@ speech-lab/
 │   ├── tanglish.py        # Tamil → Tanglish romanization
 │   ├── morphology.py      # SALT-style analysis (spaCy / Stanza)
 │   ├── thamizhi.py        # ThamizhiMorph FST engine
+│   ├── ocr.py             # reads documents (Tesseract / EasyOCR)
 │   └── requirements.txt
 ├── frontend/
-│   ├── index.html         # three-tab UI, no build step
+│   ├── index.html         # the four tools, no build step
 │   ├── login.html         # sign-in page
 │   ├── account.html       # ask for an account or a reset
 │   ├── people.html        # approve requests
+│   ├── theme.js           # dark or light, and the button that switches
 │   ├── vault.js           # encrypts each person's saved copies in the browser
 │   ├── fonts/             # lettering, served locally (SIL Open Font License)
 │   ├── styles.css

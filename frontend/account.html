@@ -1,30 +1,35 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Account · Speech Elf</title>
 <meta name="description" content="Create a Speech Elf account or reset your login.">
-<link rel="stylesheet" href="styles.css?v=20261226d">
+<link rel="stylesheet" href="styles.css?v=20261226e">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js"></script>
-
-
+<script src="theme.js?v=20261226e"></script>
 </head>
 <body>
 
-<div class="login-wrap">
-  <form class="login-card" id="step1" method="post" action="/account.html">
-    <div class="login-brand">
-      <span class="brand-mark" aria-hidden="true">✦</span>
-      <h1>Speech&nbsp;Elf</h1>
-      <p>/spiːtʃ ɛlf/ · a little magic for every voice</p>
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="wordmark" href="/">Speech&nbsp;Elf</a>
+    <div class="masthead-controls">
+      <button class="theme-toggle" type="button" aria-label="Switch between light and dark mode" title="Switch between light and dark mode">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
     </div>
+  </div>
+</header>
 
+<main class="login-wrap">
+  <form class="login-card" id="step1" method="post" action="/account.html">
+    <p class="step">Step 1 of 3</p>
     <h2 id="title">Create an account</h2>
-    <p id="intro">Choose a username and password. The person who runs Speech Elf has to
-       approve your account before you can use it.</p>
+    <p id="intro">Choose a username and password. The administrator has to approve your
+       account before you can use it.</p>
     <label class="field">
       <span class="field-label">Username</span>
       <input type="text" id="username" autocomplete="username" autocapitalize="off"
@@ -45,6 +50,7 @@
   </form>
 
   <form class="login-card hidden" id="step2" method="post" action="/account.html">
+    <p class="step">Step 2 of 3</p>
     <h2>Link your phone</h2>
     <p>In an authenticator app, such as Google Authenticator or Microsoft Authenticator,
        add an account and scan this.</p>
@@ -61,15 +67,17 @@
   </form>
 
   <div class="login-card hidden" id="step3">
+    <p class="step">Step 3 of 3</p>
     <h2>Waiting for approval</h2>
-    <p>Give this approval code to the person who runs Speech Elf, in person or by phone:</p>
+    <p>Give this approval code to the administrator, in person or by phone:</p>
     <p class="login-secret" id="approval"></p>
     <p>Note it now, because it is shown only once. When they have approved your request, you
        can sign in with your new password and authenticator app. Requests expire after 7 days.</p>
     <p class="login-links"><a href="/login.html">Go to sign in</a></p>
   </div>
-</div>
+</main>
+<footer class="site-foot"><p class="lp">for L.P</p></footer>
 
-<script src="account.js?v=20261226d"></script>
+<script src="account.js?v=20261226e"></script>
 </body>
 </html>

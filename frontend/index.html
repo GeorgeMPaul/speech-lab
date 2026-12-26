@@ -1,38 +1,30 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261226d">
+<link rel="stylesheet" href="styles.css?v=20261226e">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js"></script>
-
-<!-- Cursive/artsy display fonts. If offline, the browser falls back to a
-     system cursive face, so the app still works without the network. -->
+<script src="theme.js?v=20261226e"></script>
 </head>
 <body>
 
 <header class="masthead">
   <div class="masthead-inner">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">✦</span>
-      <div class="brand-text">
-        <h1>Speech&nbsp;Elf</h1>
-        <p class="masthead-ipa">/spiːtʃ ɛlf/ · a little magic for every voice</p>
-      </div>
+    <div>
+      <h1 class="wordmark">Speech&nbsp;Elf</h1>
+      <p class="masthead-ipa">/spiːtʃ ɛlf/ · a little magic for every voice</p>
     </div>
-
     <div class="masthead-controls">
-      <button id="theme-toggle" class="theme-toggle" type="button"
-              aria-label="Toggle light and dark mode" title="Toggle theme">
-        <span class="theme-icon theme-icon-sun" aria-hidden="true">☀</span>
-        <span class="theme-icon theme-icon-moon" aria-hidden="true">☾</span>
-      </button>
       <a id="people-link" class="theme-toggle people-link hidden" href="/people.html"
          title="Approve accounts and resets">People</a>
+      <button class="theme-toggle" type="button" aria-label="Switch between light and dark mode" title="Switch between light and dark mode">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
       <button id="logout-btn" class="theme-toggle logout-btn hidden" type="button"
               aria-label="Sign out" title="Sign out">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
@@ -44,40 +36,43 @@
       </button>
     </div>
   </div>
-
-  <svg class="wave" viewBox="0 0 800 40" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M0 20 Q 20 4, 40 20 T 80 20 Q 95 34, 110 20 T 150 20 Q 165 2, 180 20 T 220 20
-             Q 240 38, 260 20 T 300 20 Q 315 8, 330 20 T 370 20 Q 390 34, 410 20 T 450 20
-             Q 465 4, 480 20 T 520 20 Q 540 36, 560 20 T 600 20 Q 615 6, 630 20 T 670 20
-             Q 690 32, 710 20 T 750 20 Q 770 10, 800 20"
-          fill="none" stroke="currentColor" stroke-width="1.5"/>
-  </svg>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="transcribe">
+      Transcribe
+      <small>/trænˈskraɪb/</small>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="ipa">
+      IPA
+      <small>/aɪ piː ˈeɪ/</small>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="morph">
+      Morphology
+      <small>/mɔːˈfɒlədʒi/</small>
+    </button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="ocr">
+      OCR
+      <small>/əʊ siː ˈɑː/</small>
+    </button>
+  </nav>
 </header>
 <p id="last-sign-in" class="last-sign-in hidden" role="status"></p>
-
-<nav class="tabs" role="tablist">
-  <button class="tab active" role="tab" aria-selected="true" data-tab="transcribe">
-    Transcribe
-    <small>/trænˈskraɪb/</small>
-  </button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="ipa">
-    IPA
-    <small>/aɪ piː ˈeɪ/</small>
-  </button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="morph">
-    Morphology
-    <small>/mɔːˈfɒlədʒi/</small>
-  </button>
-  <button class="tab" role="tab" aria-selected="false" data-tab="ocr">
-    OCR
-    <small>/əʊ siː ˈɑː/</small>
-  </button>
-</nav>
 
 <main>
 
 <!-- ============ TAB 1: TRANSCRIBE ============ -->
 <section id="panel-transcribe" class="panel active" role="tabpanel">
+  <h2 class="panel-title">Transcribe recordings</h2>
+  <details class="help">
+    <summary>How to use this</summary>
+    <ul>
+      <li>Upload a recording only if you have the patient’s consent, or are otherwise allowed to use it. Keep names out of file names.</li>
+      <li>Choose the language and a model. <b>Auto</b> uses Whisper. For Tamil, also try <b>Indic-Transcribe</b> and <b>IndicConformer</b>, because each model makes different mistakes. Greyed-out models aren’t installed.</li>
+      <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The two Indic models ignore it.</li>
+      <li>Add your files and press <b>Transcribe all</b>. Each file can be up to 200 MB.</li>
+      <li>Listen again and correct the text before you use it. <b>Timestamps</b> lets you jump to a line.</li>
+      <li>Download what you need to keep. Saved copies stay locked in this browser and don’t appear on your other devices. <b>Clear all</b> deletes them for good.</li>
+    </ul>
+  </details>
 
   <div class="controls-row">
     <label class="field">
@@ -104,7 +99,7 @@
     </label>
 
     <label class="field grow">
-      <span class="field-label">SPELLING KEY <span class="field-hint">Optional · Write terms used in audio</span></span>
+      <span class="field-label">SPELLING KEY <span class="field-hint">Optional · names and terms</span></span>
       <input type="text" id="tr-hotwords" placeholder="e.g. Meera, apraxia, articulation, Arun">
     </label>
   </div>
@@ -129,6 +124,16 @@
 
 <!-- ============ TAB 2: TEXT → IPA ============ -->
 <section id="panel-ipa" class="panel" role="tabpanel">
+  <h2 class="panel-title">Convert text to IPA</h2>
+  <details class="help">
+    <summary>How to use this</summary>
+    <ul>
+      <li>Type or paste English or Tamil text, or press the microphone and speak. Dictation is transcribed on the same computer as Speech Elf.</li>
+      <li>Press <b>Convert to IPA</b>. You get the whole text and each word on its own, plus Tanglish for Tamil.</li>
+      <li>The result follows standard pronunciation. It doesn’t show how a particular person or dialect said the word.</li>
+      <li>Copy or download the result before you leave, because it isn’t saved.</li>
+    </ul>
+  </details>
 
   <div class="controls-row">
     <label class="field">
@@ -188,6 +193,16 @@
 
 <!-- ============ TAB 3: MORPHOLOGY ============ -->
 <section id="panel-morph" class="panel" role="tabpanel">
+  <h2 class="panel-title">Analyze morphology</h2>
+  <details class="help">
+    <summary>How to use this</summary>
+    <ul>
+      <li>Paste a transcript, one utterance per line. Speaker labels such as <b>C:</b> at the start of a line are recognised.</li>
+      <li>For Tamil, choose an engine: <b>Stanza</b>, or <b>ThamizhiMorph</b> for more detail if it is installed.</li>
+      <li>Check Tamil roots by hand before you rely on them. Stanza has given போல் as the root of போனான், where போ is right.</li>
+      <li>Copy or download the report before you leave, because it isn’t saved.</li>
+    </ul>
+  </details>
 
   <div class="controls-row">
     <label class="field">
@@ -253,6 +268,17 @@
 
 <!-- ============ TAB 4: OCR ============ -->
 <section id="panel-ocr" class="panel" role="tabpanel">
+  <h2 class="panel-title">Read text from documents</h2>
+  <details class="help">
+    <summary>How to use this</summary>
+    <ul>
+      <li>Start with a preset, then pick every language in the document.</li>
+      <li>For Tamil pages, choose <b>Tesseract</b> unless EasyOCR’s Tamil model is installed.</li>
+      <li>Add PDFs or images and press <b>Run OCR</b>. Pages that already contain text are read directly.</li>
+      <li>Check the words marked as low confidence, and any numbers and names.</li>
+      <li>Download the result before you leave, because it isn’t saved.</li>
+    </ul>
+  </details>
 
   <div id="ocr-engine-warning" class="notice hidden"></div>
 
@@ -388,13 +414,10 @@
 
 </main>
 
-<footer>
-  <p>We value patient confidentiality — We never share or store your audio or text data.</p>
-  <p class="footnote">for L.P</p>
-</footer>
+<footer class="site-foot"><p>Recordings and documents are deleted from the server once they are processed. Saved transcripts stay locked in your own browser.</p><p class="lp">for L.P</p></footer>
 
-<script src="vault.js?v=20261226d"></script>
-<script src="app.js?v=20261226d"></script>
-<script src="ocr.js?v=20261226d"></script>
+<script src="vault.js?v=20261226e"></script>
+<script src="app.js?v=20261226e"></script>
+<script src="ocr.js?v=20261226e"></script>
 </body>
 </html>
