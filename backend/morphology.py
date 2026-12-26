@@ -21,6 +21,8 @@ everything runs offline, in keeping with the rest of Speech Elf).
 import re
 import threading
 
+import marks
+
 TAMIL_RANGE = re.compile(r"[஀-௿]")
 
 # Sentence-final punctuation (Western + Tamil texts use the same marks).
@@ -59,7 +61,7 @@ def split_utterances(text: str) -> list[dict]:
     are detected and reported separately.
     """
     utterances = []
-    for line in text.splitlines():
+    for line in marks.without(text).splitlines():
         line = line.strip()
         if not line:
             continue

@@ -32,6 +32,8 @@ if sys.platform == "darwin" and "PHONEMIZER_ESPEAK_LIBRARY" not in os.environ:
 
 from phonemizer.backend import EspeakBackend
 
+import marks
+
 ESPEAK_INSTALL_HINT = (
     "eSpeak NG was not found. "
     "Windows: install it from https://github.com/espeak-ng/espeak-ng/releases "
@@ -81,6 +83,7 @@ def to_ipa(text: str, language: str = "auto") -> dict:
         raise ValueError(f"Unsupported language: {lang}")
 
     backend = _get_backend(lang)
+    text = marks.without(text)
 
     # Preserve the user's line structure: phonemize line by line.
     lines = text.splitlines() or [text]

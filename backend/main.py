@@ -716,6 +716,7 @@ def transcribe(
     language: str = Form("auto"),
     model: str = Form("auto"),
     hotwords: str = Form(""),
+    verbatim: bool = Form(False),
     start: str = Form("", max_length=10000),
     end: str = Form("", max_length=10000),
 ):
@@ -747,7 +748,7 @@ def transcribe(
         try:
             for evt in transcription.transcribe_stream(
                 tmp_path, language=lang, model=model_choice, hotwords=hot,
-                parts=parts,
+                parts=parts, verbatim=verbatim,
             ):
                 if evt["type"] == "segment":  # times in the whole recording
                     evt["start"] = round(media.time_in_recording(evt["start"], parts), 2)

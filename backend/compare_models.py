@@ -39,6 +39,7 @@ LABELS = {
     "medium": "Whisper medium",
     "large": "Whisper large-v3",
     "whisper-tamil": "Tamil Whisper large-v2",
+    "indic-conformer-ta": "IndicConformer Tamil",
     "indic-conformer": "IndicConformer 600M",
     "indic-transcribe": "Indic-Transcribe core",
 }

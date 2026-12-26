@@ -26,7 +26,9 @@ from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions
 
 import indic_conformer
+import indic_conformer_ta
 import indic_transcribe_local
+import marks
 import media
 import tanglish
 
@@ -63,10 +65,19 @@ WHISPER_TAMIL_DIR = MODELS_DIR / "whisper-tamil-large-v2"
 WHISPER_TAMIL_PIECE_S = 10.0
 
 # Set up here for Tamil alone. They always write Tamil, whatever is said.
-TAMIL_ONLY_MODELS = {"whisper-tamil", "indic-conformer"}
+TAMIL_ONLY_MODELS = {"whisper-tamil", "indic-conformer", "indic-conformer-ta"}
 
-MODEL_CHOICES = (*MODEL_ALIASES, "whisper-tamil", "indic-conformer",
-                 "indic-transcribe")
+MODEL_CHOICES = (*MODEL_ALIASES, "whisper-tamil", "indic-conformer-ta",
+                 "indic-conformer", "indic-transcribe")
+
+# What Auto uses for a verbatim transcript of Tamil: the first one installed.
+# Whisper is last because it turns informal Tamil into formal Tamil.
+VERBATIM_TAMIL = ("indic-conformer-ta", "indic-transcribe", "indic-conformer")
+
+# Verbatim transcripts show silences at least this long, and start a new line
+# after the longer ones.
+PAUSE_S = float(os.environ.get("PAUSE_SECONDS", "0.5"))
+NEW_LINE_PAUSE_S = 1.0
 
 
 def model_status() -> list[dict]:
@@ -74,6 +85,9 @@ def model_status() -> list[dict]:
     out = [{"id": m, "available": True, "reason": None} for m in MODEL_ALIASES]
     ready = (WHISPER_TAMIL_DIR / "model.bin").is_file()
     out.append({"id": "whisper-tamil", "available": ready,
+                "reason": None if ready else "not downloaded"})
+    ready = indic_conformer_ta.is_downloaded()
+    out.append({"id": "indic-conformer-ta", "available": ready,
                 "reason": None if ready else "not downloaded"})
     ready = indic_conformer.is_downloaded()
     out.append({"id": "indic-conformer", "available": ready,
@@ -147,13 +161,13 @@ def resolve_model(requested: str | None, language: str | None) -> str:
 
 def get_model(size: str = "medium"):
     """Lazily load and cache a model by name (thread-safe)."""
-    if size in ("indic-conformer", "indic-transcribe"):
+    other = {"indic-conformer": indic_conformer.IndicConformer,
+             "indic-conformer-ta": indic_conformer_ta.IndicConformerTamil,
+             "indic-transcribe": indic_transcribe_local.IndicTranscribeLocal}
+    if size in other:
         with _models_lock:
             if size not in _models:
-                _models[size] = (
-                    indic_conformer.IndicConformer() if size == "indic-conformer"
-                    else indic_transcribe_local.IndicTranscribeLocal()
-                )
+                _models[size] = other[size]()
             return _models[size]
     if size == "whisper-tamil":
         source = str(WHISPER_TAMIL_DIR)
@@ -185,6 +199,7 @@ def transcribe_stream(
     hotwords: str | None = None,
     style: str = "formal",
     parts: list | None = None,
+    verbatim: bool = False,
 ):
     """
     Transcribe an audio file, yielding events as work progresses so the
@@ -198,24 +213,33 @@ def transcribe_stream(
     parts: transcribe only these, joined as one recording (see media.load_audio).
     The times in the events count within the joined recording.
 
+    verbatim: keep to what was said. Auto then uses a Tamil model for Tamil, and
+    pauses are shown with their length in seconds, such as (2.4).
+
     Yields dicts:
         {"type": "meta", "language", "language_probability", "duration", "model"}
         {"type": "segment", "start", "end", "text", "tanglish"}   (repeated)
         {"type": "done", "text", "tanglish"}                       (final)
     """
-    size = resolve_model(model, language)
     audio_input = media.load_audio(path, parts)
+    if verbatim and model in (None, "auto") and language != "en":
+        model, language = _verbatim_choice(audio_input, language)
+    size = resolve_model(model, language)
     whisper = get_model(size)
+    if size == "indic-conformer-ta":
+        yield from _conformer_ta_stream(audio_input, whisper, parts, verbatim)
+        return
+    pauses = find_pauses(audio_input, parts) if verbatim else []
     if size in TAMIL_ONLY_MODELS:
         language = "ta"
     if size == "whisper-tamil":
-        yield from _whisper_tamil_stream(audio_input, whisper, hotwords)
+        yield from _whisper_tamil_stream(audio_input, whisper, hotwords, pauses)
         return
     if size == "indic-conformer":
-        yield from _conformer_stream(audio_input, whisper)
+        yield from _conformer_stream(audio_input, whisper, pauses)
         return
     if size == "indic-transcribe":
-        yield from _indic_transcribe_stream(audio_input, whisper, language)
+        yield from _indic_transcribe_stream(audio_input, whisper, language, pauses)
         return
 
     # "mix" = code-switched Tamil + English. Detect language per segment so a
@@ -281,6 +305,8 @@ def transcribe_stream(
     elif user_hotwords:
         kwargs["hotwords"] = user_hotwords
     kwargs["language"] = decode_language
+    if pauses:
+        kwargs["word_timestamps"] = True
 
     segments_iter, info = whisper.transcribe(audio_input, **kwargs)
 
@@ -296,8 +322,11 @@ def transcribe_stream(
 
     parts = []
     tanglish_parts = []
+    left = list(pauses)
     for seg in segments_iter:
         text = seg.text.strip()
+        if left:
+            text = _mark_words([(w.start, w.word) for w in seg.words or []], left) or text
         parts.append(text)
         rom = tanglish.to_tanglish(text) if tanglish.has_tamil(text) else ""
         if rom:
@@ -319,7 +348,115 @@ def transcribe_stream(
     yield {"type": "done", "text": full_text, "tanglish": full_tanglish}
 
 
-def _whisper_tamil_stream(audio, model, hotwords: str | None):
+def _verbatim_choice(audio, language: str | None) -> tuple[str | None, str]:
+    """(model, language) for Auto. None leaves the model to resolve_model."""
+    if language is None:
+        # Only these two are on offer, so a guess of, say, Malayalam means Tamil.
+        _, _, odds = get_model(resolve_model(None, None)).detect_language(
+            audio, vad_filter=True, vad_parameters=VadOptions(threshold=VAD_THRESHOLD))
+        odds = dict(odds)
+        language = "en" if odds.get("en", 0) > odds.get("ta", 0) else "ta"
+    if language == "en":
+        return None, language
+    ready = {m["id"] for m in model_status() if m["available"]}
+    return next((m for m in VERBATIM_TAMIL if m in ready), None), language
+
+
+def _tamil_words(audio) -> list[tuple[float, str]]:
+    """(seconds, word) for the whole recording, from the small Tamil model."""
+    model = get_model("indic-conformer-ta")
+    return [(start / 16000 + at, word)
+            for start, end in indic_conformer.speech_chunks(audio, VAD_THRESHOLD)
+            for at, word in model.words(audio[start:end])]
+
+
+def find_pauses(audio, parts: list | None = None,
+                words: list | None = None) -> list[tuple[float, float]]:
+    """(start, end) in seconds of each silence of PAUSE_S or more between speech.
+
+    The voice detector takes some quiet speech for silence. So a silence counts
+    only if the small Tamil model hears no word in it (it also notices English).
+    Without that model the detector is set to report only the clearest silences.
+
+    A silence where two kept parts of the recording were joined is left out,
+    because its length says nothing about the speaker."""
+    from faster_whisper.vad import get_speech_timestamps
+
+    checked = words is not None or indic_conformer_ta.is_downloaded()
+    speech = get_speech_timestamps(audio, VadOptions(
+        threshold=0.5 if checked else 0.2,
+        min_silence_duration_ms=int(PAUSE_S * 1000), speech_pad_ms=0))
+    gaps = [(a["end"] / 16000, b["start"] / 16000) for a, b in zip(speech, speech[1:])]
+    gaps = [(a, b) for a, b in gaps if b - a >= PAUSE_S]
+    if gaps and checked:
+        words = _tamil_words(audio) if words is None else words
+        gaps = [(a, b) for a, b in gaps
+                if not any(a + 0.15 < at < b - 0.15 for at, _ in words)]
+    joins, at = [], 0.0
+    for start, end in (parts or [])[:-1]:
+        at += end - start
+        joins.append(at)
+    return [(a, b) for a, b in gaps if not any(a <= j <= b for j in joins)]
+
+
+def _mark_words(words: list, left: list) -> str:
+    """The words as one text, with the pauses that come before each of them.
+    Takes the pauses it has used out of `left`."""
+    text = ""
+    for at, word in words:
+        while left and sum(left[0]) / 2 <= at:
+            a, b = left.pop(0)
+            text = f"{text.rstrip()} {marks.pause(b - a)} "
+        text += word
+    return " ".join(text.split())
+
+
+def _marked_pieces(audio, chunks, pauses, transcribe):
+    """Pieces for _piece_events from a model that gives no word times: each chunk
+    is cut in the middle of its pauses, so no sound is left out."""
+    left, waiting = list(pauses), ""
+    for start, end in chunks:
+        cuts = []
+        while left and left[0][0] * 16000 < end:
+            cuts.append(left.pop(0))
+        for a, b in [*cuts, (None, None)]:
+            stop = end if a is None else min(end, max(start, int((a + b) * 8000)))
+            text = transcribe(audio[start:stop]) if stop - start > 1600 else ""
+            if text:
+                yield start, stop, f"{waiting} {text}".strip()
+                waiting = ""
+            if a is not None:
+                waiting = f"{waiting} {marks.pause(b - a)}".strip()
+            start = stop
+
+
+def _conformer_ta_stream(audio, model, parts, verbatim):
+    """Small Tamil IndicConformer version of transcribe_stream. It gives the time
+    of each word, so pauses go where they were and long ones start a new line."""
+    def pieces():
+        chunks = [(start, end, [(start / 16000 + at, word)
+                                for at, word in model.words(audio[start:end])])
+                  for start, end in indic_conformer.speech_chunks(audio, VAD_THRESHOLD)]
+        heard = [w for _, _, words in chunks for w in words]
+        left = find_pauses(audio, parts, heard) if verbatim else []
+        for start, end, words in chunks:
+            line = []
+            for at, word in words:
+                while left and sum(left[0]) / 2 <= at:
+                    a, b = left.pop(0)
+                    if line and b - a >= NEW_LINE_PAUSE_S:
+                        yield start, int(a * 16000), " ".join(line)
+                        line = []
+                    if not line:
+                        start = max(start, int(b * 16000))
+                    line.append(marks.pause(b - a))
+                line.append(word)
+            yield start, end, " ".join(line)
+
+    yield from _piece_events("indic-conformer-ta", "ta", 1.0, audio, pieces())
+
+
+def _whisper_tamil_stream(audio, model, hotwords: str | None, pauses=()):
     """Tamil Whisper version of transcribe_stream: same events, Tamil only.
 
     This fine-tune drops speech when it is given Whisper's usual 30 s windows
@@ -328,38 +465,41 @@ def _whisper_tamil_stream(audio, model, hotwords: str | None):
     """
     hot = hotwords.strip() if hotwords and hotwords.strip() else None
 
-    def pieces():
-        for start, end in indic_conformer.speech_chunks(
-                audio, VAD_THRESHOLD, WHISPER_TAMIL_PIECE_S):
-            segs, _ = model.transcribe(
-                audio[start:end], language="ta", beam_size=BEAM_SIZE,
-                condition_on_previous_text=False, without_timestamps=True,
-                temperature=[0.0, 0.2, 0.4], compression_ratio_threshold=2.4,
-                log_prob_threshold=None, no_speech_threshold=None,
-                vad_filter=False, hotwords=hot)
-            yield start, end, " ".join(x.text.strip() for x in segs).strip()
+    def transcribe(clip):
+        segs, _ = model.transcribe(
+            clip, language="ta", beam_size=BEAM_SIZE,
+            condition_on_previous_text=False, without_timestamps=True,
+            temperature=[0.0, 0.2, 0.4], compression_ratio_threshold=2.4,
+            log_prob_threshold=None, no_speech_threshold=None,
+            vad_filter=False, hotwords=hot)
+        return " ".join(x.text.strip() for x in segs).strip()
 
-    yield from _piece_events("whisper-tamil", "ta", 1.0, audio, pieces())
+    chunks = indic_conformer.speech_chunks(audio, VAD_THRESHOLD, WHISPER_TAMIL_PIECE_S)
+    pieces = (_marked_pieces(audio, chunks, pauses, transcribe) if pauses else
+              ((a, b, transcribe(audio[a:b])) for a, b in chunks))
+    yield from _piece_events("whisper-tamil", "ta", 1.0, audio, pieces)
 
 
-def _conformer_stream(audio, model):
+def _conformer_stream(audio, model, pauses=()):
     """IndicConformer version of transcribe_stream: same events, Tamil only."""
-    pieces = (
-        (start, end, model.transcribe(audio[start:end]))
-        for start, end in indic_conformer.speech_chunks(audio, VAD_THRESHOLD)
-    )
+    chunks = indic_conformer.speech_chunks(audio, VAD_THRESHOLD)
+    pieces = (_marked_pieces(audio, chunks, pauses, model.transcribe) if pauses else
+              ((a, b, model.transcribe(audio[a:b])) for a, b in chunks))
     yield from _piece_events("indic-conformer", "ta", 1.0, audio, pieces)
 
 
-def _indic_transcribe_stream(audio, model, language: str | None):
+def _indic_transcribe_stream(audio, model, language: str | None, pauses=()):
     """Indic-Transcribe version of transcribe_stream: same events."""
     prob = 1.0
     if language == "mix":
         language = "ta"  # it writes one script; mixed speech is heard as Tamil
     elif language not in indic_transcribe_local.LANGS:
         language, prob = model.identify(audio)
-    yield from _piece_events("indic-transcribe", language, prob, audio,
-                             model.pieces(audio, language, VAD_THRESHOLD))
+    pieces = (_marked_pieces(
+        audio, indic_conformer.speech_chunks(audio, VAD_THRESHOLD, indic_transcribe_local.MAX_PIECE_S),
+        pauses, lambda clip: model.transcribe(clip, language)) if pauses else
+        model.pieces(audio, language, VAD_THRESHOLD))
+    yield from _piece_events("indic-transcribe", language, prob, audio, pieces)
 
 
 def _piece_events(name, language, prob, audio, pieces, rate=16000):

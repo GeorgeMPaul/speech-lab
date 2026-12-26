@@ -607,6 +607,7 @@ async function transcribeJob(job) {
   form.append("file", jobBlob(job), job.name); // a saved recording has no name of its own
   form.append("language", $("tr-language").value);
   form.append("model", $("tr-model").value);
+  form.append("verbatim", $("tr-style").value === "verbatim");
   Cuts.toForm(job, form);
   form.append("hotwords", ($("tr-hotwords") && $("tr-hotwords").value) || "");
 

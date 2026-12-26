@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261226l">
+<link rel="stylesheet" href="styles.css?v=20261226m">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261226l"></script>
+<script src="theme.js?v=20261226m"></script>
 </head>
 <body>
 
@@ -66,8 +66,11 @@
     <summary>How to use this</summary>
     <ul>
       <li>Upload a recording only if you have the patient’s consent, or are otherwise allowed to use it. Keep names out of file names.</li>
-      <li>Choose the language and a model. <b>Auto</b> uses Whisper. For Tamil, also try <b>Indic-Transcribe</b> and <b>IndicConformer</b>, because each model makes different mistakes. Greyed-out models aren’t installed.</li>
-      <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The two Indic models ignore it.</li>
+      <li>Choose the language and a model. For Tamil, compare more than one model, because each makes different mistakes. Greyed-out models aren’t installed.</li>
+      <li><b>Verbatim</b> aims to keep what was said, as it was said. For Tamil, <b>Auto</b> then uses a model that keeps informal words, repeats and sounds such as “ah”. It writes English words in Tamil letters, often misspelt, and it can miss words. Always check it against the recording.</li>
+      <li>In Verbatim, <b>(2.4)</b> marks a pause of 2.4 seconds. Pauses under half a second aren’t shown. Long sounds aren’t marked: add colons yourself where a sound is held, as in போ::றேன். Pauses and colons aren’t counted as words in Morphology.</li>
+      <li><b>Plain</b> leaves pauses out, and <b>Auto</b> uses Whisper, which tends to turn informal Tamil into written Tamil.</li>
+      <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The Indic models ignore it.</li>
       <li>Add your files. Each can be up to 200 MB.</li>
       <li>To transcribe only some of a recording, cut it on its timeline first. Click to place the playhead, press <b>Split</b>, then click a clip and press <b>Remove clip</b>. Drag a clip’s edges to trim it. <b>Zoom</b> helps with precise cuts, and <b>Undo</b> takes back any step.</li>
       <li>Press <b>Transcribe all</b>. The whole file is still sent and then deleted, but only the clips you kept are transcribed, as one recording with one transcript. Your file isn’t changed.</li>
@@ -92,6 +95,14 @@
     </label>
 
     <label class="field">
+      <span class="field-label">Style</span>
+      <select id="tr-style">
+        <option value="verbatim" selected>Verbatim · as spoken, with pauses</option>
+        <option value="plain">Plain · no pauses</option>
+      </select>
+    </label>
+
+    <label class="field">
       <span class="field-label">Accuracy model</span>
       <select id="tr-model">
         <option value="auto" selected>Auto</option>
@@ -99,6 +110,7 @@
         <option value="medium">Whisper medium · balanced</option>
         <option value="large">Whisper large-v3 · most accurate Whisper</option>
         <option value="whisper-tamil">Tamil Whisper large-v2 · Tamil only</option>
+        <option value="indic-conformer-ta">IndicConformer Tamil · closest to the speech</option>
         <option value="indic-conformer">IndicConformer 600M · Tamil only</option>
         <option value="indic-transcribe">Indic-Transcribe core · Tamil or English</option>
       </select>
@@ -421,14 +433,14 @@
 
 <footer class="site-foot"><p class="lp">for L.P</p></footer>
 
-<script src="notify.js?v=20261226l"></script>
-<script src="vault.js?v=20261226l"></script>
-<script src="docx.js?v=20261226l"></script>
-<script src="download.js?v=20261226l"></script>
-<script src="lines.js?v=20261226l"></script>
-<script src="timeline.js?v=20261226l"></script>
-<script src="replay.js?v=20261226l"></script>
-<script src="app.js?v=20261226l"></script>
-<script src="ocr.js?v=20261226l"></script>
+<script src="notify.js?v=20261226m"></script>
+<script src="vault.js?v=20261226m"></script>
+<script src="docx.js?v=20261226m"></script>
+<script src="download.js?v=20261226m"></script>
+<script src="lines.js?v=20261226m"></script>
+<script src="timeline.js?v=20261226m"></script>
+<script src="replay.js?v=20261226m"></script>
+<script src="app.js?v=20261226m"></script>
+<script src="ocr.js?v=20261226m"></script>
 </body>
 </html>
