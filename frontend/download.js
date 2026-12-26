@@ -1,8 +1,9 @@
-/* Speech Elf — the Download button: Word when pressed, other kinds from its menu.
-   Word and text files are made in the browser. For a PDF the text goes to Speech
+/* Speech Elf — the Download button: the edited transcript in Word when pressed, the rest
+   from its menu. Word and text files are made in the browser. For a PDF the text goes to Speech
    Elf's own computer, which joins Tamil letters correctly and keeps no copy. */
 
-const DOWNLOAD_KINDS = [["docx", "Word (.docx)"], ["pdf", "PDF (.pdf)"], ["txt", "Text (.txt)"]];
+const TEXT_KINDS = [["docx", "Word"], ["pdf", "PDF"], ["txt", "Text"]];
+const AUDIO_KINDS = [["mp3", "MP3"], ["wav", "WAV"]];
 
 function downloadBlob(filename, blob) {
   const a = document.createElement("a");
@@ -24,10 +25,22 @@ async function downloadPdf(filename, items) {
   downloadBlob(filename, await res.blob());
 }
 
-/* The transcript with the corrections made here, or as the model first gave it.
-   onPick(kind, original) may return a promise; a failure is shown.
-   noOriginal() says why the original can't be had, or "". */
-function downloadButton(label, onPick, noOriginal) {
+/* What the kept clips sound like, joined. Speech Elf's own computer makes the file,
+   as it can read every kind of recording, and deletes both when it is sent. */
+async function downloadAudio(filename, job, kind) {
+  const form = new FormData();
+  form.append("kind", kind);
+  Cuts.toForm(job, form);
+  form.append("file", jobBlob(job), job.name);
+  const res = await fetch(API + "/api/audio", { method: "POST", body: form });
+  if (!res.ok) await readJson(res); // throws, with the reason
+  downloadBlob(filename, await res.blob());
+}
+
+/* groups: [{ what, title, about, kinds, missing() }], where missing says why this
+   can't be had now, or "". onPick(what, kind) may return a promise; a failure is
+   shown. The button itself gives the first kind of the first group. */
+function downloadButton(label, groups, onPick) {
   const wrap = document.createElement("span");
   wrap.className = "split-btn";
   const main = btn(label, "");
@@ -36,7 +49,7 @@ function downloadButton(label, onPick, noOriginal) {
   const more = btn("", "");
   more.type = "button";
   more.className = "btn split-more";
-  more.setAttribute("aria-label", "Choose the transcript and the kind of file");
+  more.setAttribute("aria-label", "Choose what to download");
   more.setAttribute("aria-haspopup", "menu");
   more.setAttribute("aria-expanded", "false");
   const menu = document.createElement("div");
@@ -52,48 +65,51 @@ function downloadButton(label, onPick, noOriginal) {
     if (!open) return;
     menu.classList.remove("from-left");
     menu.classList.toggle("from-left", menu.getBoundingClientRect().left < 8); // narrow screens
-    const why = noOriginal();
-    reason.textContent = why;
-    reason.classList.toggle("hidden", !why);
-    for (const item of menu.querySelectorAll(".is-original")) item.disabled = !!why;
+    for (const check of checks) check();
     choices()[0].focus();
   }
-  async function pick(kind, original) {
+  async function pick(what, kind) {
     show(false);
     main.disabled = more.disabled = true;
-    try { await onPick(kind, original); }
+    const slow = setTimeout(() => { main.textContent = "Making the file…"; }, 500);
+    try { await onPick(what, kind); }
     catch (err) { notify(err.message, { kind: "error", title: "The file wasn't made" }); }
-    finally { main.disabled = more.disabled = false; }
+    finally {
+      clearTimeout(slow);
+      main.textContent = label;
+      main.disabled = more.disabled = false;
+    }
   }
-  const reason = document.createElement("p");
-  reason.className = "split-note hidden";
-  for (const [title, about, original] of [
-    ["Edited transcript", "With your corrections", false],
-    ["Original transcript", "As the model wrote it", true],
-  ]) {
+  const checks = [];
+  for (const { what, title, about, kinds, missing } of groups) {
     const group = document.createElement("div");
     group.setAttribute("role", "group");
-    group.setAttribute("aria-label", `${title}. ${about}`);
+    group.setAttribute("aria-label", title);
     const head = document.createElement("p");
     head.className = "split-head";
-    const small = document.createElement("small");
-    small.textContent = about;
-    head.append(title, small);
-    group.append(head);
-    if (original) group.append(reason);
-    for (const [kind, name] of DOWNLOAD_KINDS) {
+    const note = document.createElement("small");
+    head.append(title, note);
+    const row = document.createElement("div");
+    row.className = "split-kinds";
+    for (const [kind, name] of kinds) {
       const item = document.createElement("button");
       item.type = "button";
-      item.className = original ? "is-original" : "";
       item.setAttribute("role", "menuitem");
+      item.setAttribute("aria-label", `${title}, ${name}`);
       item.tabIndex = -1;
       item.textContent = name;
-      item.addEventListener("click", () => { pick(kind, original); more.focus(); });
-      group.append(item);
+      item.addEventListener("click", () => { pick(what, kind); more.focus(); });
+      row.append(item);
     }
+    checks.push(() => {
+      const why = missing ? missing() : "";
+      note.textContent = why || about;
+      for (const item of row.children) item.disabled = !!why;
+    });
+    group.append(head, row);
     menu.append(group);
   }
-  main.addEventListener("click", () => pick("docx", false));
+  main.addEventListener("click", () => pick(groups[0].what, groups[0].kinds[0][0]));
   more.addEventListener("click", () => show(menu.classList.contains("hidden")));
   wrap.addEventListener("keydown", (e) => {
     if (menu.classList.contains("hidden")) {
@@ -103,8 +119,8 @@ function downloadButton(label, onPick, noOriginal) {
     const items = choices(), at = items.indexOf(document.activeElement);
     if (e.key === "Escape") { show(false); more.focus(); }
     else if (e.key === "Tab") show(false);
-    else if (e.key === "ArrowDown") items[(at + 1) % items.length].focus();
-    else if (e.key === "ArrowUp") items[(at - 1 + items.length) % items.length].focus();
+    else if (e.key === "ArrowDown" || e.key === "ArrowRight") items[(at + 1) % items.length].focus();
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") items[(at - 1 + items.length) % items.length].focus();
     else return;
     if (e.key !== "Tab") e.preventDefault();
   });

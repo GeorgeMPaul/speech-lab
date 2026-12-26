@@ -385,14 +385,19 @@ function renderJobCard(job) {
   const viewBtn = btn("Full text", "ghost hidden");
   viewBtn.title = "Switch between the lines and the whole text";
   const copyBtn = btn("Copy", "ghost");
-  const dlBtn = downloadButton("Download", (kind, original) => {
+  const dlBtn = downloadButton("Download", [
+    ...transcriptGroups(() => job.original ? ""
+      : job.status === "done" ? "Not kept for this earlier transcript. Transcribe again to get it."
+      : "Ready once this is transcribed."),
+    { what: "audio", title: "Edited audio", about: "The clips you kept, sound only", kinds: AUDIO_KINDS },
+  ], (what, kind) => {
+    if (what === "audio") return downloadAudio(`${job.baseName}-edited.${kind}`, job, kind);
+    const original = what === "original";
     const name = `${transcriptName(job, original)}.${kind}`;
     if (kind === "txt") downloadText(name, jobText(job, original));
     else if (kind === "docx") downloadBlob(name, makeDocx([jobForDoc(job, original)]));
     else return downloadPdf(name, [jobForDoc(job, original)]);
-  }, () => job.original ? ""
-    : job.status === "done" ? "Not kept for this earlier transcript. Transcribe again to get it."
-    : "Ready once this is transcribed.");
+  });
   const delBtn = btn("Remove", "ghost");
   actions.append(viewBtn, copyBtn, dlBtn, delBtn);
 
@@ -462,6 +467,11 @@ function removeJob(job) {
   if (job.els && job.els.card) job.els.card.remove();
   updateControls();
 }
+
+const transcriptGroups = (noOriginal) => [
+  { what: "edited", title: "Edited transcript", about: "With your corrections", kinds: TEXT_KINDS },
+  { what: "original", title: "Original transcript", about: "As the model wrote it", kinds: TEXT_KINDS, missing: noOriginal },
+];
 
 const transcriptName = (job, original) => `${job.baseName}-transcript${original ? "-original" : ""}`;
 
@@ -597,11 +607,7 @@ async function transcribeJob(job) {
   form.append("file", jobBlob(job), job.name); // a saved recording has no name of its own
   form.append("language", $("tr-language").value);
   form.append("model", $("tr-model").value);
-  if (job.pieces) { // several parts are read as one recording
-    const parts = Cuts.kept(job);
-    form.append("start", parts.map((p) => p.start).join(","));
-    form.append("end", parts.map((p) => p.end ?? "").join(","));
-  }
+  Cuts.toForm(job, form);
   form.append("hotwords", ($("tr-hotwords") && $("tr-hotwords").value) || "");
 
   try {
@@ -792,7 +798,9 @@ restoreJobs();
 
 /* ---- download all ---- */
 
-const downloadAll = downloadButton("Download all", (kind, original) => {
+const downloadAll = downloadButton("Download all", transcriptGroups(() => jobs.some((j) => j.original)
+  ? "" : "Not kept for these earlier transcripts. Transcribe again to get it."), (what, kind) => {
+  const original = what === "original";
   const ready = jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
   const done = original ? ready.filter((j) => j.original) : ready;
   if (!done.length) return;
@@ -813,7 +821,7 @@ const downloadAll = downloadButton("Download all", (kind, original) => {
     return { name: nm, text: jobText(j, original) };
   });
   downloadBlob(`${all}.zip`, makeZip(files));
-}, () => jobs.some((j) => j.original) ? "" : "Not kept for these earlier transcripts. Transcribe again to get it.");
+});
 downloadAll.classList.add("hidden");
 btnClear.before(downloadAll);
 
