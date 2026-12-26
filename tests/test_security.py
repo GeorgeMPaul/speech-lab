@@ -309,6 +309,23 @@ def test_chosen_parts_are_checked_and_times_fit_the_recording(monkeypatch):
     assert seen == [[(2.5, 4), (10, None)], [(2.5, None)], None]
 
 
+def test_edited_audio_has_the_kept_parts_and_leaves_no_files():
+    c = browser()
+    files = {"file": ("a.wav", tone(5))}
+    assert c.post("/api/audio", files=files).status_code == 401
+    sign_in(c, "asha", person("asha"))
+    r = c.post("/api/audio", files=files, data={"kind": "wav", "start": "0.5,4", "end": "2,"})
+    with wave.open(io.BytesIO(r.content)) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getnframes()) == (8000, 1, 20000)
+        assert w.readframes(20000) == b"\x00\x20" * 20000
+    r = c.post("/api/audio", files=files, data={"start": "1", "end": "3"})
+    assert r.headers["content-type"] == "audio/mpeg" and 10000 < len(r.content) < 40000
+    for bad in ({"kind": "exe"}, {"start": "9"}, {"start": "3", "end": "2"}):
+        assert c.post("/api/audio", files=files, data=bad).status_code == 400, bad
+    assert c.post("/api/audio", files={"file": ("a.wav", b"#EXTM3U\nx.wav")}).status_code == 400
+    assert not list(main.WORK_DIR.glob("*.*"))
+
+
 def test_pdf_is_only_text():
     c = browser()
     assert c.post("/api/transcript/pdf", json={"items": [{"text": "x"}]}).status_code == 401

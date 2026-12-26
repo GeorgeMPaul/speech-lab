@@ -77,6 +77,14 @@ const Cuts = (() => {
       ? "" : ` · kept ${parts.map(span).join(", ")}`;
   };
 
+  /* Several parts are read as one recording. */
+  function toForm(job, form) {
+    if (!job.pieces) return;
+    const parts = kept(job);
+    form.append("start", parts.map((p) => p.start).join(","));
+    form.append("end", parts.map((p) => p.end ?? "").join(","));
+  }
+
   const indexAt = (pieces, time) => Math.max(0, pieces.findLastIndex((p) => p.start <= time));
 
   function split(pieces, time, length) {
@@ -113,7 +121,7 @@ const Cuts = (() => {
   const unheard = (job) => !!job.heard && kept(job).some((p) => !job.heard.some((h) =>
     p.start >= h.start - 0.05 && endOf(p) <= endOf(h) + 0.05));
 
-  return { WHOLE, of, tidy, within, fromSaved, kept, keptBefore, timeAt, note, indexAt, split, moveEdge, unheard, endOf, clamp, span };
+  return { WHOLE, of, tidy, within, fromSaved, kept, keptBefore, timeAt, note, toForm, indexAt, split, moveEdge, unheard, endOf, clamp, span };
 })();
 
 const Timeline = (() => {

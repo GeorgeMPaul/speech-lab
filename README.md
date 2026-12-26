@@ -13,7 +13,9 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    or large-v3, or one of three [Tamil and Indic models](#tamil-and-indic-models).
    Auto uses the Whisper model set in `config.env`.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
-   version. Download as Word (`.docx`), PDF or text, individually or all together. Powered by
+   version. Download as Word (`.docx`), PDF or text, with your corrections or
+   as the model first wrote it, individually or all together. The **edited audio**, with only
+   the clips you kept, downloads as MP3 or WAV. Powered by
    [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running locally.
 2. **Text to IPA** — convert English or Tamil text to the International Phonetic
    Alphabet, with a word-by-word breakdown (plus Tanglish for Tamil). Powered by
@@ -427,6 +429,7 @@ speech-lab/
 |--------|-------------------|---------------------------------------|---------|
 | POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
 | POST   | `/api/dictate`    | multipart: `file` (short mic clip), `language`, `hotwords` | `{text, language, tanglish}` |
+| POST   | `/api/audio` | multipart: `file`, `kind` (`mp3`/`wav`), `start`, `end` | the kept parts as one audio file |
 | POST   | `/api/transcript/pdf` | JSON: `{items: [{title, about, text, tanglish}]}` | PDF |
 | POST   | `/api/ipa`        | JSON: `{text, language}` (auto/ta/en) | `{language, ipa, words[]}` |
 | POST   | `/api/morphology` | JSON: `{text, language, tamil_engine}` (auto/ta/en · stanza/thamizhi) | `{language, engine, utterances[], summary}` |

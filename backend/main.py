@@ -5,6 +5,7 @@ Endpoints:
     GET  /api/health        — model/engine status
     GET  /api/models        — speech models and which are downloaded
     POST /api/transcribe    — multipart audio upload → transcript JSON
+    POST /api/audio         — multipart audio upload → the kept parts as MP3 or WAV
     POST /api/transcript/pdf — {items} → PDF, for downloading transcripts
     POST /api/ipa           — {text, language} → IPA JSON
     GET  /api/ocr/capabilities — installed OCR engines, languages, presets
@@ -35,7 +36,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import Headers, MutableHeaders
@@ -90,6 +91,7 @@ MAX_BODY_BYTES = MB       # signed in, when no file is sent
 DICTATION_MAX_MB = int(os.environ.get("DICTATION_MAX_MB", "25"))
 UPLOAD_PATHS = {
     "/api/transcribe": (MAX_UPLOAD_MB + 1) * MB,
+    "/api/audio": (MAX_UPLOAD_MB + 1) * MB,
     "/api/dictate": (DICTATION_MAX_MB + 1) * MB,
     "/api/ocr": (MAX_OCR_MB + 1) * MB,
     "/api/ocr/pdf": (MAX_OCR_MB + 1) * MB,
@@ -648,9 +650,59 @@ def _parse_parts(starts: str, ends: str) -> list | None:
                 raise ValueError
             at = last
     except ValueError:
-        raise HTTPException(400, "The parts to transcribe must be in order, and each must "
+        raise HTTPException(400, "The parts of the recording must be in order, and each must "
                                  "end after it starts.")
     return list(zip(firsts, lasts))
+
+
+def _recording_type(file: UploadFile) -> str:
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            400,
+            f"Unsupported file type '{ext}'. "
+            f"Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
+        )
+    return ext
+
+
+def _save_recording(request: Request, file: UploadFile, ext: str) -> str:
+    """The upload as a file in WORK_DIR, deleted at the latest when the request ends."""
+    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        request.scope["speech_elf_files"].append(tmp.name)
+        size = 0
+        while chunk := file.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_UPLOAD_MB * 1024 * 1024:
+                tmp.close()
+                os.unlink(tmp.name)
+                raise HTTPException(413, f"File exceeds {MAX_UPLOAD_MB} MB limit.")
+            tmp.write(chunk)
+        return tmp.name
+
+
+@app.post("/api/audio")
+def edited_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    kind: str = Form("mp3"),
+    start: str = Form("", max_length=10000),
+    end: str = Form("", max_length=10000),
+):
+    """The kept parts of a recording, joined in one audio file."""
+    if kind not in media.SAVE_AS:
+        raise HTTPException(400, "kind must be 'mp3' or 'wav'.")
+    ext = _recording_type(file)
+    parts = _parse_parts(start, end)
+    path = _save_recording(request, file, ext)
+    with tempfile.NamedTemporaryFile(suffix=f".{kind}", delete=False) as tmp:
+        request.scope["speech_elf_files"].append(tmp.name)
+    try:
+        media.save_audio(path, parts, tmp.name, kind)
+    except Exception as e:
+        raise HTTPException(400 if isinstance(e, ValueError) else 500, problem_text(e))
+    # Both files are deleted once this has been sent: see _upload.
+    return FileResponse(tmp.name, media_type=media.SAVE_AS[kind][1])
 
 
 # Plain `def` (not async) so FastAPI runs it in a threadpool — the server
@@ -667,13 +719,7 @@ def transcribe(
     start: str = Form("", max_length=10000),
     end: str = Form("", max_length=10000),
 ):
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            400,
-            f"Unsupported file type '{ext}'. "
-            f"Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
-        )
+    ext = _recording_type(file)
 
     lang = None if language in ("auto", "", None) else language
     if lang is not None and lang not in ("en", "ta", "mix"):
@@ -691,17 +737,7 @@ def transcribe(
         if problem:
             raise HTTPException(400, problem)
 
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        request.scope["speech_elf_files"].append(tmp.name)
-        size = 0
-        while chunk := file.file.read(1024 * 1024):
-            size += len(chunk)
-            if size > MAX_UPLOAD_MB * 1024 * 1024:
-                tmp.close()
-                os.unlink(tmp.name)
-                raise HTTPException(413, f"File exceeds {MAX_UPLOAD_MB} MB limit.")
-            tmp.write(chunk)
-        tmp_path = tmp.name
+    tmp_path = _save_recording(request, file, ext)
 
     def event_stream():
         # Emit a byte immediately so proxies (e.g. Cloudflare, which times out
