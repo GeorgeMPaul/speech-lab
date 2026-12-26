@@ -10,8 +10,12 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    transcription: it stays one recording with one transcript. Correct the text line
    by line beside its times, with **replay controls** (replay a line, repeat, slow
    down, skip back). **Pick the model**: Whisper small, medium
-   or large-v3, or one of three [Tamil and Indic models](#tamil-and-indic-models).
-   Auto uses the Whisper model set in `config.env`.
+   or large-v3, or one of four [Tamil and Indic models](#tamil-and-indic-models).
+   **Verbatim** style, the default, aims to keep informal Tamil, repeats and fillers, and
+   shows pauses with their length, such as `(2.4)`. **Plain** leaves pauses out.
+   For recordings with two or three people, **Speakers** labels each line `S1`, `S2` or
+   `S3`, and a name typed once changes them all.
+   Auto uses the Whisper model set in `config.env`, except for Tamil in Verbatim style.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
    version. Download as Word (`.docx`), PDF or text, with your corrections or
    as the model first wrote it, individually or all together. The **edited audio**, with only
@@ -332,16 +336,24 @@ otherwise `medium`.
 
 ### Tamil and Indic models
 
-Three more local models are in the same **Accuracy model** list. A model that
-isn't on this computer is greyed out. "Auto" still means Whisper.
+Four more local models are in the same **Accuracy model** list. A model that
+isn't on this computer is greyed out. In Plain style, "Auto" means Whisper. In
+Verbatim style, "Auto" uses the first of these that is installed for Tamil:
+IndicConformer Tamil, Indic-Transcribe, IndicConformer.
+
+IndicConformer Tamil also checks the pauses: the voice detector takes some quiet
+speech for silence, and a silence with words in it isn't shown as a pause. Install
+it even if you use another model. `PAUSE_SECONDS` in `config.env` sets the shortest
+pause shown (default 0.5).
 
 | Model | Languages | Licence | Folder in `backend/models/` |
 |---|---|---|---|
 | Tamil Whisper ([vasista22/whisper-tamil-large-v2](https://huggingface.co/vasista22/whisper-tamil-large-v2)) | Tamil | Apache 2.0 | `whisper-tamil-large-v2` |
+| IndicConformer Tamil ([OpenVoiceOS export](https://huggingface.co/OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-ta-onnx) of [ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large](https://huggingface.co/ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large)) | Tamil | MIT | `indic-conformer-ta` |
 | IndicConformer ([ai4bharat/indic-conformer-600m-multilingual](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual)) | Tamil (as set up here) | MIT | `indic-conformer-600m` |
 | Indic-Transcribe ([bodhan-ai/indic-transcribe-core](https://huggingface.co/bodhan-ai/indic-transcribe-core)) | Tamil, English | Indic Open Model License v1.0 | `indic-transcribe-core` |
 
-- IndicConformer and Indic-Transcribe ignore the **Spelling key**.
+- The IndicConformer models and Indic-Transcribe ignore the **Spelling key**.
 - Indic-Transcribe's licence needs the makers' permission to host it for other
   people, unless you're a nonprofit, government or academic user.
 
@@ -349,13 +361,14 @@ Versions used, for citing or downloading again (the last two need `hf auth login
 and their terms accepted):
 
 ```
+OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-ta-onnx  10e43940d12106763c3aebe1922b70d37fc0c6fd
 vasista22/whisper-tamil-large-v2               3a873037a83df3ef2f62cc40ea38f6568db194d9
 ai4bharat/indic-conformer-600m-multilingual    2a77d305038dfc502fd9464e7d028b90381976cb
 bodhan-ai/indic-transcribe-core                fbc3f7fa0c35b68b5a1ee08f5dfd7c4d8099b0f0
 ```
 
 `hf download <model> --revision <version> --local-dir backend/models/<folder>`
-fetches the last two as they are. Tamil Whisper must also be converted, in a
+fetches all but Tamil Whisper as they are. Tamil Whisper must also be converted, in a
 separate environment with `transformers<5`, `torch` and `ctranslate2`. Its
 download has no `tokenizer.json`; save one there first with
 `WhisperTokenizerFast.from_pretrained(folder).backend_tokenizer.save(...)`:
@@ -363,6 +376,16 @@ download has no `tokenizer.json`; save one there first with
 ```
 ct2-transformers-converter --model <download folder> --output_dir backend/models/whisper-tamil-large-v2 --copy_files tokenizer.json preprocessor_config.json --quantization float16
 ```
+
+### Telling speakers apart
+
+This needs two small models (about 32 MB) in `backend/models/speakers/`. Voices are
+compared only within one recording, and nothing about a voice is kept.
+
+| Save as | Download | SHA-256 |
+|---|---|---|
+| `segmentation.onnx` | `model.onnx` from [sherpa-onnx-pyannote-segmentation-3-0.tar.bz2](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models) (pyannote segmentation 3.0, MIT) | `220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079` |
+| `voices.onnx` | [wespeaker_en_voxceleb_resnet34_LM.onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) (WeSpeaker, CC BY 4.0) | `ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b` |
 
 ### Comparing the models
 
@@ -390,6 +413,8 @@ speech-lab/
 │   ├── pdf.py             # transcripts as PDF (fonts/: Noto, SIL Open Font License)
 │   ├── check_updates.py   # security updates for the packages
 │   ├── website.py         # collects accounts asked for on a public website (optional)
+│   ├── marks.py           # pause and long-sound marks, kept out of word counts
+│   ├── speakers.py        # tells up to three speakers apart
 │   ├── transcription.py   # faster-whisper wrapper (lazy-loaded models)
 │   ├── ipa.py             # phonemizer/espeak-ng wrapper, Tamil auto-detect
 │   ├── tanglish.py        # Tamil → Tanglish romanization
@@ -427,7 +452,7 @@ speech-lab/
 
 | Method | Path              | Body                                  | Returns |
 |--------|-------------------|---------------------------------------|---------|
-| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
+| POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, `verbatim` (true/false), `people` (1 to 3, 0 if not known), optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
 | POST   | `/api/dictate`    | multipart: `file` (short mic clip), `language`, `hotwords` | `{text, language, tanglish}` |
 | POST   | `/api/audio` | multipart: `file`, `kind` (`mp3`/`wav`), `start`, `end` | the kept parts as one audio file |
 | POST   | `/api/transcript/pdf` | JSON: `{items: [{title, about, text, tanglish}]}` | PDF |

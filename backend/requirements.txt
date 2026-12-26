@@ -51,6 +51,7 @@ murmurhash==1.0.15
 networkx==3.6.1
 ninja==1.13.0
 numpy==2.4.6
+onnx-asr==0.13.0
 onnxruntime==1.27.0
 opencv-python-headless==5.0.0.93
 orjson==3.13.0
@@ -89,6 +90,8 @@ sentencepiece==0.2.3
 setuptools==84.2.1
 shapely==2.1.2
 shellingham==1.5.4
+sherpa-onnx==2.0.4
+sherpa-onnx-core==2.0.4
 six==1.17.0
 smart-open==8.0.1
 spacy==3.8.13

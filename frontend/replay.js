@@ -339,6 +339,7 @@ const Replay = (() => {
       ta.classList.toggle("hidden", showLines);
       for (const el of [romTa, romLabel]) el.classList.toggle("hidden", showLines || !job.tanglish);
       segBox.classList.toggle("hidden", !showLines);
+      Lines.renderPeople(job, job.els.people, () => { typed(); refresh(); });
       viewBtn.classList.toggle("hidden", !lines);
       viewBtn.textContent = showLines ? "Full text" : "Lines";
       for (const el of lineTools) el.classList.toggle("hidden", !lines);
@@ -360,6 +361,7 @@ const Replay = (() => {
     function typed() {
       job.els.ta.value = job.text;
       job.els.romTa.value = job.tanglish;
+      Lines.renderPeople(job, job.els.people, () => { typed(); refresh(); });
       timeline.refresh();
       saveJob(job);
     }

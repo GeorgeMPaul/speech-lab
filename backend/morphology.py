@@ -21,12 +21,14 @@ everything runs offline, in keeping with the rest of Speech Elf).
 import re
 import threading
 
+import marks
+
 TAMIL_RANGE = re.compile(r"[஀-௿]")
 
 # Sentence-final punctuation (Western + Tamil texts use the same marks).
 _SENT_SPLIT = re.compile(r"(?<=[.!?…])\s+")
-# Optional SALT-style speaker prefix, e.g. "C:" or "MOT:" at line start.
-_SPEAKER_RE = re.compile(r"^([A-Za-z]{1,4})\s*:\s+(?=\S)")
+# Optional SALT-style speaker prefix, e.g. "C:", "S1:" or "Patient:" at line start.
+_SPEAKER_RE = re.compile(r"^([A-Za-z][A-Za-z0-9]{0,11})\s*:\s+(?=\S)")
 
 _TOKEN_RE = re.compile(r"[\w஀-௿']+", re.UNICODE)
 
@@ -59,7 +61,7 @@ def split_utterances(text: str) -> list[dict]:
     are detected and reported separately.
     """
     utterances = []
-    for line in text.splitlines():
+    for line in marks.without(text).splitlines():
         line = line.strip()
         if not line:
             continue

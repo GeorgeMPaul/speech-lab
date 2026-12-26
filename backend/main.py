@@ -48,6 +48,7 @@ import morphology
 import ocr
 import pdf
 import tanglish
+import speakers
 import transcription
 import website
 
@@ -578,7 +579,7 @@ def health():
 @app.get("/api/models")
 def models():
     """Speech models for the dropdown, and whether each is on this machine."""
-    return {"models": transcription.model_status()}
+    return {"models": transcription.model_status(), "speakers": speakers.is_downloaded()}
 
 
 @app.post("/api/ipa")
@@ -716,6 +717,8 @@ def transcribe(
     language: str = Form("auto"),
     model: str = Form("auto"),
     hotwords: str = Form(""),
+    verbatim: bool = Form(False),
+    people: int = Form(1, ge=0, le=speakers.MOST),
     start: str = Form("", max_length=10000),
     end: str = Form("", max_length=10000),
 ):
@@ -728,6 +731,9 @@ def transcribe(
     hot = hotwords.strip() or None
     if hot and len(hot) > 1000:
         raise HTTPException(400, "Key terms too long (max 1000 characters).")
+
+    if people != 1 and not speakers.is_downloaded():
+        raise HTTPException(400, "Speakers can't be told apart yet: the speaker models are not downloaded.")
 
     parts = _parse_parts(start, end)
 
@@ -747,7 +753,7 @@ def transcribe(
         try:
             for evt in transcription.transcribe_stream(
                 tmp_path, language=lang, model=model_choice, hotwords=hot,
-                parts=parts,
+                parts=parts, verbatim=verbatim, people=people,
             ):
                 if evt["type"] == "segment":  # times in the whole recording
                     evt["start"] = round(media.time_in_recording(evt["start"], parts), 2)

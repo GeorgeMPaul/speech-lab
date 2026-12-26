@@ -8,6 +8,7 @@ const Lines = (() => {
   "use strict";
   const FIELDS = ["text", "tanglish"];
   const PAST_MAX = 200;
+  const LABEL = /^([A-Za-z][A-Za-z0-9]{0,11}): /; // a line can start with its speaker: "S1: "
 
   /* ---- where each line starts, kept right while the text is edited ---- */
 
@@ -77,12 +78,58 @@ const Lines = (() => {
     let part = value;
     if (value) {
       if (before && !/\s$/.test(before)) before += " ";
-      if (after) part += (all.slice(from, to).match(/\s$/) || [" "])[0];
+      if (after) part += (all.slice(from, to).match(/\s$/) || [LABEL.test(after) ? "\n" : " "])[0];
     }
     const now = before + part + after;
     job.lineStarts[field] = startsOf(job, field).map((at, n) =>
       n < i ? at : n === i ? before.length : Math.min(at, all.length) + now.length - all.length);
     job[field] = now;
+  }
+
+  /* ---- who speaks ---- */
+
+  const labelOf = (job, i) => (get(job, "text", i).match(LABEL) || [])[1];
+
+  /* The labels in use, in the order they first appear. */
+  const labels = (job) => [...new Set(job.segments.map((s, i) => s.cut ? null : labelOf(job, i)).filter(Boolean))];
+
+  function relabel(job, from, to) {
+    remember(job);
+    job.segments.forEach((_, i) => {
+      if (labelOf(job, i) !== from) return;
+      for (const field of FIELDS) {
+        const line = get(job, field, i);
+        if (line.startsWith(from + ": ")) set(job, field, i, to + line.slice(from.length));
+      }
+    });
+  }
+
+  /* A name for each speaker, to change on all their lines at once. */
+  function renderPeople(job, box, changed) {
+    const found = has(job) ? labels(job) : [];
+    box.hidden = !found.length;
+    if (box.contains(document.activeElement) && box.dataset.of === found.join()) return;
+    box.dataset.of = found.join();
+    box.replaceChildren(...found.map((name) => {
+      const label = document.createElement("label");
+      label.textContent = "Speaker ";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = name;
+      input.maxLength = 12;
+      input.pattern = "[A-Za-z][A-Za-z0-9]{0,11}";
+      input.title = "One word in English letters, such as Patient";
+      input.addEventListener("change", () => {
+        const to = input.value.trim();
+        if (to === name) return;
+        if (!LABEL.test(to + ": ")) { input.value = name; input.reportValidity(); return; }
+        relabel(job, name, to);
+        input.blur();
+        changed();
+      });
+      label.append(input);
+      return label;
+    }));
   }
 
   /* The line a place in the text belongs to. */
@@ -126,7 +173,8 @@ const Lines = (() => {
     if (before < 0 || job.segments[before].cut) return -1;
     let meet = 0;
     for (const field of FIELDS) {
-      const a = get(job, field, before), b = get(job, field, i), all = job[field] || "";
+      const a = get(job, field, before), all = job[field] || "";
+      const b = get(job, field, i).replace(LABEL, ""); // the joined line has the first one's speaker
       const both = [a, b].filter(Boolean).join(" ");
       if (field === "text") meet = a.length;
       // What parted the second line from the next one stays.
@@ -278,5 +326,5 @@ const Lines = (() => {
     fit([...box.querySelectorAll("textarea")]);
   }
 
-  return { has, firstText, at, startsOf, followCuts, snapshot, restore, remember, undo, redo, typed, render, fit };
+  return { has, firstText, at, startsOf, followCuts, snapshot, restore, remember, undo, redo, typed, render, renderPeople, fit };
 })();

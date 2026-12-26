@@ -60,12 +60,15 @@ class IndicTranscribeLocal:
         the model looks for near-silence, which noisy recordings never reach,
         so it cut at exactly 30 s, often mid-word.
         """
-        import torch
-
-        wav = torch.as_tensor(audio).float()
-        kw = {"max_new_tokens": self._long.CHUNK_MAX_NEW_TOKENS}
         for a, b in speech_chunks(audio, vad_threshold, MAX_PIECE_S):
             if b - a < SAMPLE_RATE // 10:
                 continue
-            text = self._long._decode_guarded(self._asr, wav[a:b], lang, "native", kw)
-            yield a, b, text.strip()
+            yield a, b, self.transcribe(audio[a:b], lang)
+
+    def transcribe(self, clip, lang: str) -> str:
+        """One clip of up to MAX_PIECE_S seconds."""
+        import torch
+
+        return self._long._decode_guarded(
+            self._asr, torch.as_tensor(clip).float(), lang, "native",
+            {"max_new_tokens": self._long.CHUNK_MAX_NEW_TOKENS}).strip()

@@ -156,7 +156,11 @@ if (trModel && modelHint) {
 if (trModel) {
   fetch(API + "/api/models")
     .then((r) => (r.ok ? r.json() : { models: [] }))
-    .then(({ models }) => {
+    .then(({ models, speakers }) => {
+      if (speakers === false) {
+        $("tr-people").disabled = true;
+        $("tr-people").title = "The speaker models are not downloaded.";
+      }
       for (const m of models) {
         const opt = trModel.querySelector(`option[value="${m.id}"]`);
         if (!opt || m.available) continue;
@@ -434,10 +438,13 @@ function renderJobCard(job) {
 
   card.append(head);
   if (player) card.append(player.box, player.timeline);
-  card.append(ta, romLabel, romTa, segBox);
+  const people = document.createElement("div");
+  people.className = "job-people";
+  people.hidden = true;
+  card.append(people, ta, romLabel, romTa, segBox);
   jobsBox.appendChild(card);
 
-  job.els = { card, status, ta, romLabel, romTa, segBox, media, player, viewBtn };
+  job.els = { card, status, people, ta, romLabel, romTa, segBox, media, player, viewBtn };
 
   // Restore saved content (when re-rendered from storage after a refresh).
   if (job.text) ta.value = job.text;
@@ -607,6 +614,8 @@ async function transcribeJob(job) {
   form.append("file", jobBlob(job), job.name); // a saved recording has no name of its own
   form.append("language", $("tr-language").value);
   form.append("model", $("tr-model").value);
+  form.append("verbatim", $("tr-style").value === "verbatim");
+  form.append("people", $("tr-people").value);
   Cuts.toForm(job, form);
   form.append("hotwords", ($("tr-hotwords") && $("tr-hotwords").value) || "");
 
