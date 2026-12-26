@@ -13,6 +13,7 @@ let vaultKey = null;
 // on screen isn't lost, and the next person at this computer can't read it.
 function showSignedOut() {
   if ($("signed-out")) return;
+  for (const open of document.querySelectorAll("dialog[open]")) open.close();
   const cover = document.createElement("div");
   cover.id = "signed-out";
   cover.setAttribute("role", "alert");
@@ -36,33 +37,50 @@ function showPeople(who) {
   const link = $("people-link");
   if (!link) return;
   link.classList.toggle("hidden", !who.admin);
-  link.textContent = "People" + (who.waiting ? ` (${who.waiting} waiting)` : "") +
-    (who.warning ? " ⚠" : "");
-  link.title = who.warning ? "Many wrong sign-in tries in the last day" : "Approve accounts and resets";
+  const badge = (cls, text) => {
+    const b = document.createElement("span");
+    b.className = "count " + cls;
+    b.textContent = text;
+    return b;
+  };
+  link.replaceChildren("People",
+    ...(who.waiting ? [badge("", who.waiting)] : []),
+    ...(who.warning ? [badge("bad", "!")] : []));
+  link.title = [who.waiting && `${who.waiting} waiting for approval`,
+    who.warning && "Many wrong sign-in tries in the last day"].filter(Boolean).join(". ") ||
+    "Approve accounts and resets";
+  link.setAttribute("aria-label", "People. " + link.title);
+}
+
+// "today at 6:58 PM", or the date for anything older than yesterday.
+function dayAndTime(seconds) {
+  const d = new Date(seconds * 1000), now = new Date();
+  const ago = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).toDateString();
+  const day = d.toDateString() === ago(0) ? "today"
+    : d.toDateString() === ago(1) ? "yesterday"
+    : "on " + d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  return `${day} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 // Once per sign-in: when this name was last used, so that a stranger's use shows.
+// It stays in the page until it is closed.
 function showLastSignIn({ before }) {
   const box = $("last-sign-in");
   if (!box || !before) return;
   const key = "se-seen-" + before.time;
   try { if (sessionStorage.getItem(key)) return; } catch {}
-  const text = document.createElement("span");
-  text.textContent = `You last signed in on ${new Date(before.time * 1000).toLocaleString()} ` +
-    `from ${before.address}.` + (before.failed
-      ? ` Since then there ${before.failed > 1 ? `were ${before.failed} wrong tries` : "was 1 wrong try"}` +
-        " on your name. If that wasn't you, tell the administrator."
-      : " If that wasn't you, tell the administrator.");
-  const ok = document.createElement("button");
-  ok.type = "button";
-  ok.className = "link";
-  ok.textContent = "OK";
-  ok.addEventListener("click", () => {
+  const when = dayAndTime(before.time), n = before.failed;
+  const onClose = () => {
     try { sessionStorage.setItem(key, "1"); } catch {}
     box.classList.add("hidden");
-  });
-  box.classList.toggle("warn", before.failed > 0);
-  box.replaceChildren(text, " ", ok);
+  };
+  box.replaceChildren(n
+    ? noteCard(`They came after your last sign-in, ${when} from ${before.address}. ` +
+        "If that wasn't you, tell the administrator.",
+      { kind: "warn", title: `${n} wrong sign-in ${n > 1 ? "tries" : "try"} on your name`,
+        close: "OK", onClose })
+    : noteCard(`From ${before.address}. If that wasn't you, tell the administrator.`,
+      { title: `You last signed in ${when}`, close: "OK", onClose }));
   box.classList.remove("hidden");
 }
 
@@ -169,6 +187,7 @@ document.querySelectorAll(".tab").forEach((tab) => {
 function setStatus(el, msg, isError = false) {
   el.textContent = msg;
   el.classList.toggle("error", isError);
+  el.classList.toggle("working", !isError && msg.includes("…"));
 }
 
 /* Parse a response as JSON, but fall back to a readable message if the
@@ -247,6 +266,7 @@ function jobToRecord(job) {
     tanglish: job.els && job.els.romTa ? job.els.romTa.value : job.tanglish || "",
     segments: job.segments || [],
     pieces: job.pieces || null,
+    heard: job.heard || null,
     lineStarts: job.lineStarts || null,
     language: job.language || "",
     duration: job.duration || 0,
@@ -279,7 +299,6 @@ function buildMedia(job) {
   const blob = jobBlob(job);
   if (!blob) return null;
   const el = document.createElement(isVideo(job) ? "video" : "audio");
-  el.controls = true;
   el.preload = "metadata";
   el.className = "job-media";
   if (job._url) URL.revokeObjectURL(job._url);
@@ -293,7 +312,6 @@ function buildMedia(job) {
 const dropzone = $("dropzone");
 const fileInput = $("file-input");
 const btnTranscribe = $("btn-transcribe");
-const btnDownloadAll = $("btn-download-all");
 const btnClear = $("btn-clear");
 const jobsBox = $("jobs");
 
@@ -363,17 +381,22 @@ function renderJobCard(job) {
 
   const actions = document.createElement("div");
   actions.className = "job-actions";
-  const tsBtn = btn("Timestamps", "ghost");
+  const viewBtn = btn("Full text", "ghost hidden");
+  viewBtn.title = "Switch between the lines and the whole text";
   const copyBtn = btn("Copy", "ghost");
-  const dlBtn = btn("Download .txt", "");
-  const docxBtn = btn("Download .docx", "");
+  const dlBtn = downloadButton("Download", (kind) => {
+    const name = `${job.baseName}-transcript.${kind}`;
+    if (kind === "txt") downloadText(name, jobText(job));
+    else if (kind === "docx") downloadBlob(name, makeDocx([jobForDoc(job)]));
+    else return downloadPdf(name, [jobForDoc(job)]);
+  });
   const delBtn = btn("Remove", "ghost");
-  actions.append(tsBtn, copyBtn, dlBtn, docxBtn, delBtn);
+  actions.append(viewBtn, copyBtn, dlBtn, delBtn);
 
   head.append(left, actions);
 
   // Media player (audio or video) so the transcript can be checked against
-  // the recording, with trimming and replay (replay.js).
+  // the recording, with replay (replay.js) and a timeline to cut it (timeline.js).
   const media = buildMedia(job);
   const player = media ? Replay.build(job, media) : null;
 
@@ -382,8 +405,7 @@ function renderJobCard(job) {
   ta.spellcheck = false;
   ta.placeholder = "Transcript will appear here as it's produced. Edit freely.";
   ta.addEventListener("input", () => {
-    Replay.edited(job, "text", ta.value);
-    job.text = ta.value;
+    Lines.typed(job, "text", ta.value);
     saveJob(job);
   });
 
@@ -395,8 +417,7 @@ function renderJobCard(job) {
   romTa.className = "job-tanglish hidden";
   romTa.spellcheck = false;
   romTa.addEventListener("input", () => {
-    Replay.edited(job, "tanglish", romTa.value);
-    job.tanglish = romTa.value;
+    Lines.typed(job, "tanglish", romTa.value);
     saveJob(job);
   });
 
@@ -404,45 +425,27 @@ function renderJobCard(job) {
   segBox.className = "job-segments hidden";
 
   card.append(head);
-  if (player) card.append(player.box, player.trimBox);
+  if (player) card.append(player.box, player.timeline);
   card.append(ta, romLabel, romTa, segBox);
   jobsBox.appendChild(card);
 
-  job.els = { card, status, ta, romLabel, romTa, segBox, media, player, tsBtn, copyBtn, dlBtn };
+  job.els = { card, status, ta, romLabel, romTa, segBox, media, player, viewBtn };
 
   // Restore saved content (when re-rendered from storage after a refresh).
   if (job.text) ta.value = job.text;
   if (job.tanglish) showTanglish(job, job.tanglish);
-  if (job.segments && job.segments.length) renderSegments(job);
   if (job.status === "done") {
     const langLabel = LANG_NAMES[job.language] || job.language || "";
     setJobStatus(
       job,
       `Done · ${langLabel}${job.duration ? " · " + fmtTime(job.duration) : ""}` +
-        (job.elapsed ? ` · ${job.elapsed}s` : "") + Replay.trimNote(job)
+        (job.elapsed ? ` · ${job.elapsed}s` : "")
     );
   }
   if (player) player.connect();
 
-  tsBtn.addEventListener("click", () => {
-    const showing = !segBox.classList.toggle("hidden");
-    tsBtn.textContent = showing ? "Hide times" : "Timestamps";
-  });
   copyBtn.addEventListener("click", () => copyText(copyBtn, jobText(job)));
-  dlBtn.addEventListener("click", () =>
-    downloadText(`${job.baseName}-transcript.txt`, jobText(job))
-  );
-  docxBtn.addEventListener("click", () =>
-    downloadBlob(`${job.baseName}-transcript.docx`, makeDocx([jobForDocx(job)]))
-  );
   delBtn.addEventListener("click", () => removeJob(job));
-}
-
-/* Render (or re-render) the timestamped segment rows into a job's seg box. */
-function renderSegments(job) {
-  const { segBox } = job.els;
-  segBox.innerHTML = "";
-  for (const s of job.segments) segBox.appendChild(makeSegmentRow(s, job));
 }
 
 /* Remove a single job (card + stored copy). */
@@ -457,18 +460,11 @@ function removeJob(job) {
   updateControls();
 }
 
-function jobForDocx(job) {
-  const about = [LANG_NAMES[job.language] || job.language || "", job.duration ? fmtTime(job.duration) : ""]
-    .filter(Boolean).join(" · ") + Replay.trimNote(job);
+/* For a Word or PDF file. */
+function jobForDoc(job) {
+  const about = (LANG_NAMES[job.language] || job.language || "") +
+    (Cuts.note(job) || (job.duration ? " · " + fmtTime(job.duration) : ""));
   return { title: job.name || "audio", about, text: job.els.ta.value, tanglish: job.els.romTa.value.trim() };
-}
-
-function downloadBlob(filename, blob) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(a.href);
 }
 
 /* Combined text for copy/download: transcript, plus Tanglish if present. */
@@ -494,12 +490,14 @@ function setJobStatus(job, text) {
 
 btnTranscribe.addEventListener("click", () => processQueue());
 
-async function processQueue() {
+/* Everything that is waiting, or only this job. */
+async function processQueue(only) {
   if (running) return;
   running = true;
   updateControls();
 
-  const pending = jobs.filter((j) => j.status === "queued");
+  const pending = only ? [only] : jobs.filter((j) => j.status === "queued");
+  let failedAgain = false;
   let done = jobs.filter((j) => j.status === "done").length;
 
   for (const job of pending) {
@@ -508,12 +506,20 @@ async function processQueue() {
     try {
       await transcribeJob(job);
       job.status = "done";
+      if (job.previous) job.past = [...(job.past || []), job.previous]; // Undo brings it back
     } catch (err) {
       job.status = "error";
       setJobStatus(job, `Error: ${err.message}`);
       job.els.status.classList.add("err");
+      if (job.previous) { // a second try that failed: the earlier transcript stays
+        Lines.restore(job, job.previous);
+        job.status = "done";
+        failedAgain = true;
+        setJobStatus(job, `Not transcribed again: ${err.message} The earlier transcript is still here.`);
+      }
     }
-    Replay.refresh(job);
+    job.previous = null;
+    job.els.player.fresh();
     saveJob(job); // persist the finished transcript (+ audio) for refresh
     done = jobs.filter((j) => j.status === "done").length;
     updateControls();
@@ -521,25 +527,40 @@ async function processQueue() {
 
   running = false;
   const errors = jobs.filter((j) => j.status === "error").length;
-  setStatus(
-    $("tr-status"),
-    errors ? `Finished — ${done} done, ${errors} failed.` : `All ${done} done.`
-  );
+  setStatus($("tr-status"), "");
+  if (errors) {
+    notify(`${done} done, ${errors} failed. The reason is beside each recording.`,
+      { kind: "error", title: "Some recordings weren't transcribed" });
+  } else if (done && !failedAgain) {
+    notify("Listen again and correct the text before you use it.",
+      { kind: "success", title: done > 1 ? `${done} transcripts are ready` : "Your transcript is ready" });
+  }
   updateControls();
 }
 
+/* Replaces a finished transcript, for example with another model's. */
+async function transcribeAgain(job) {
+  if (running || job.status !== "done") return;
+  if (!await ask("The new transcript takes the place of this one, with your corrections. " +
+    "Undo brings this one back until you close the page.",
+    { title: "Transcribe this recording again?", yes: "Transcribe again" })) return;
+  if (running || !jobs.includes(job)) return;
+  job.previous = Lines.snapshot(job);
+  processQueue(job);
+}
+
 async function transcribeJob(job) {
-  const { ta, romTa, romLabel, segBox } = job.els;
+  const { ta, romTa, romLabel } = job.els;
   job.status = "running";
   setJobStatus(job, "Uploading…");
   ta.value = "";
   if (romTa) { romTa.value = ""; romTa.classList.add("hidden"); }
   if (romLabel) romLabel.classList.add("hidden");
-  segBox.innerHTML = "";
   job.segments = [];
   job.lineStarts = null;
-  job.tanglish = "";
-  Replay.refresh(job);
+  job.text = job.tanglish = "";
+  job.heard = Cuts.kept(job);
+  job.els.player.refresh();
 
   const started = Date.now();
   let duration = 0;
@@ -547,7 +568,7 @@ async function transcribeJob(job) {
   const tick = setInterval(() => {
     const elapsed = Math.round((Date.now() - started) / 1000);
     if (duration > 0) {
-      const pct = Math.min(99, Math.round((Replay.keptBefore(job, lastEnd) / duration) * 100));
+      const pct = Math.min(99, Math.round((Cuts.keptBefore(job, lastEnd) / duration) * 100));
       setJobStatus(job, `Transcribing… ${pct}% (${elapsed}s)`);
     } else {
       setJobStatus(job, `Transcribing… ${elapsed}s`);
@@ -555,11 +576,11 @@ async function transcribeJob(job) {
   }, 500);
 
   const form = new FormData();
-  form.append("file", job.file);
+  form.append("file", jobBlob(job), job.name); // a saved recording has no name of its own
   form.append("language", $("tr-language").value);
   form.append("model", $("tr-model").value);
   if (job.pieces) { // several parts are read as one recording
-    const parts = Replay.kept(job);
+    const parts = Cuts.kept(job);
     form.append("start", parts.map((p) => p.start).join(","));
     form.append("end", parts.map((p) => p.end ?? "").join(","));
   }
@@ -606,7 +627,6 @@ async function transcribeJob(job) {
             romParts.push(evt.tanglish);
             showTanglish(job, romParts.join(" "));
           }
-          segBox.appendChild(makeSegmentRow(job.segments[job.segments.length - 1], job));
         } else if (evt.type === "done") {
           if (evt.text) ta.value = evt.text;
           job.text = ta.value;
@@ -621,7 +641,7 @@ async function transcribeJob(job) {
     job.duration = duration;
     job.elapsed = secs;
     const langLabel = LANG_NAMES[job.language] || job.language || "";
-    setJobStatus(job, `Done · ${langLabel} · ${fmtTime(duration)} · ${secs}s${Replay.trimNote(job)}`);
+    setJobStatus(job, `Done · ${langLabel} · ${fmtTime(duration)} · ${secs}s`);
     job.els.status.classList.remove("err");
   } finally {
     clearInterval(tick);
@@ -635,33 +655,6 @@ function showTanglish(job, text) {
   romTa.classList.remove("hidden");
   if (romLabel) romLabel.classList.remove("hidden");
   job.tanglish = text;
-}
-
-function makeSegmentRow(s, job) {
-  const row = document.createElement("div");
-  row.className = "segment" + (s.tanglish ? " has-rom" : "");
-  const t = document.createElement("button");
-  t.type = "button";
-  t.className = "seg-time";
-  t.textContent = `${fmtTime(s.start)}–${fmtTime(s.end)}`;
-  t.title = "Play this line";
-  // Click a timestamp to play that line of the recording.
-  t.addEventListener("click", () => {
-    if (job.els.player) job.els.player.playLine(job.segments.indexOf(s));
-  });
-  const wrap = document.createElement("span");
-  wrap.className = "seg-text";
-  const p = document.createElement("span");
-  p.textContent = s.text;
-  wrap.append(p);
-  if (s.tanglish) {
-    const r = document.createElement("span");
-    r.className = "seg-rom";
-    r.textContent = s.tanglish;
-    wrap.append(r);
-  }
-  row.append(t, wrap);
-  return row;
 }
 
 /* ---- top controls ---- */
@@ -678,9 +671,9 @@ function updateControls() {
     ? "Transcribe remaining"
     : "Transcribe all";
 
-  btnDownloadAll.classList.toggle("hidden", !anyDone);
-  $("btn-download-docx").classList.toggle("hidden", !anyDone);
+  downloadAll.classList.toggle("hidden", !anyDone);
   btnClear.classList.toggle("hidden", !haveJobs || running);
+  for (const b of document.querySelectorAll(".again-btn")) b.disabled = running;
 
   const count = jobs.length;
   $("dz-file").textContent = count
@@ -690,10 +683,11 @@ function updateControls() {
 
 btnClear.addEventListener("click", async () => {
   if (running) return;
-  if (jobs.length && !confirm(
-    "Clear all recordings and transcripts? This permanently deletes the saved " +
-    "copies on this computer and can't be undone."
+  if (jobs.length && !await ask(
+    "This permanently deletes the saved copies on this computer and can't be undone.",
+    { title: "Clear all recordings and transcripts?", yes: "Clear all", danger: true }
   )) return;
+  if (running) return; // started while the question was open
   for (const j of jobs) if (j._url) URL.revokeObjectURL(j._url);
   jobs = [];
   jobsBox.innerHTML = "";
@@ -719,16 +713,18 @@ async function restoreJobs() {
   try {
     vaultKey = await Vault.keyFor(me);
     if (!vaultKey) {
-      setStatus($("tr-status"), "New transcripts won't be saved in this browser until " +
-        "you sign out and in again.");
+      notify("Sign out and in again to have them saved in this browser.",
+        { kind: "warn", title: "New transcripts won't be saved" });
       return;
     }
     ({ records, locked, lastId } = await Vault.all(me, vaultKey));
+    nextId = Math.max(nextId, lastId + 1); // before the page can add anything
     const old = await Vault.oldCount();
-    if (old && confirm(
-      `This browser holds ${old} recording${old > 1 ? "s" : ""} saved before each ` +
-      "person had their own login.\n\nOK: they are mine. Lock them to my account.\n" +
-      "Cancel: they are not mine, or I'm not sure. Leave them for their owner."
+    if (old && await ask(
+      "They were saved before each person had their own login. If they are yours, they will be " +
+      "locked to your account. If not, or if you aren't sure, leave them for their owner.",
+      { title: `Are the ${old > 1 ? old + " older recordings" : "older recording"} in this browser yours?`,
+        yes: old > 1 ? "They are mine" : "It is mine", no: "Not mine, or not sure" }
     )) {
       await Vault.claimOld(me, vaultKey, Math.max(lastId + 1, nextId));
       ({ records, locked, lastId } = await Vault.all(me, vaultKey));
@@ -737,8 +733,8 @@ async function restoreJobs() {
   nextId = Math.max(nextId, lastId + 1);
   for (const r of records) _mediaSaved.add(r.id);
   if (locked) {
-    setStatus($("tr-status"), `${locked} saved transcript${locked > 1 ? "s were" : " was"} ` +
-      "locked with an earlier key and can't be opened.");
+    notify(`${locked > 1 ? "They were" : "It was"} locked with an earlier key.`,
+      { kind: "warn", title: `${locked} saved transcript${locked > 1 ? "s" : ""} can't be opened` });
   }
   if (!records.length) return;
   records.sort((a, b) => a.id - b.id);
@@ -753,8 +749,8 @@ async function restoreJobs() {
       text: r.text || "",
       tanglish: r.tanglish || "",
       segments: r.segments || [],
-      // "trim" is from the first version of trimming, which had one piece.
-      pieces: r.pieces || (r.trim ? [{ ...r.trim, keep: true }] : null),
+      pieces: Cuts.fromSaved(r),
+      heard: r.heard || Cuts.kept({ pieces: Cuts.fromSaved(r) }),
       lineStarts: r.lineStarts || null,
       language: r.language || "",
       duration: r.duration || 0,
@@ -766,26 +762,22 @@ async function restoreJobs() {
     renderJobCard(job);
   }
   if (!locked) {
-    setStatus($("tr-status"), `Restored ${records.length} saved transcript${records.length > 1 ? "s" : ""}.`);
+    notify(`${records.length} saved transcript${records.length > 1 ? "s are" : " is"} back on the page.`,
+      { kind: "success" });
   }
   updateControls();
 }
 
 restoreJobs();
 
-/* ---- download all as a zip ---- */
+/* ---- download all ---- */
 
-const finished = () => jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
-
-// One Word document: every transcript under its own heading.
-$("btn-download-docx").addEventListener("click", () => {
-  const done = finished();
-  if (done.length) downloadBlob("transcripts.docx", makeDocx(done.map(jobForDocx)));
-});
-
-btnDownloadAll.addEventListener("click", () => {
-  const done = finished();
+const downloadAll = downloadButton("Download all", (kind) => {
+  const done = jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
   if (!done.length) return;
+  // Word and PDF: one document, every transcript under its own heading.
+  if (kind === "docx") return downloadBlob("transcripts.docx", makeDocx(done.map(jobForDoc)));
+  if (kind === "pdf") return downloadPdf("transcripts.pdf", done.map(jobForDoc));
   const used = {};
   const files = done.map((j) => {
     let nm = `${j.baseName}-transcript.txt`;
@@ -795,6 +787,8 @@ btnDownloadAll.addEventListener("click", () => {
   });
   downloadBlob("transcripts.zip", makeZip(files));
 });
+downloadAll.classList.add("hidden");
+btnClear.before(downloadAll);
 
 /* Minimal, dependency-free ZIP builder (STORE method, no compression).
    Keeps the app fully offline — no external library needed. */
@@ -1226,6 +1220,7 @@ async function startWhisperDictation(inst) {
   const SPEECH_RMS = 0.02;   // above this = definitely speech
 
   let finalized = "";
+  let problem = ""; // stays on screen once dictation ends
   let chain = Promise.resolve(); // clips are transcribed in order
   let recorder = null;
   let segStart = 0;
@@ -1261,10 +1256,11 @@ async function startWhisperDictation(inst) {
           inst.target.update(finalized);
         }
       })
-      .catch((err) => setStatus(inst.status, err.message, true))
+      .catch((err) => { problem = err.message; setStatus(inst.status, problem, true); })
       .finally(() => {
         inst._pending--;
         if (inst.active) refreshStatus();
+        else if (!inst._pending && problem) setStatus(inst.status, problem, true);
         else if (!inst._pending)
           setStatus(inst.status, finalized ? "Done." : "No speech detected.");
       });

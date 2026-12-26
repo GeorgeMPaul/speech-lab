@@ -5,6 +5,7 @@ Endpoints:
     GET  /api/health        — model/engine status
     GET  /api/models        — speech models and which are downloaded
     POST /api/transcribe    — multipart audio upload → transcript JSON
+    POST /api/transcript/pdf — {items} → PDF, for downloading transcripts
     POST /api/ipa           — {text, language} → IPA JSON
     GET  /api/ocr/capabilities — installed OCR engines, languages, presets
     POST /api/ocr           — multipart document upload → streaming OCR NDJSON
@@ -44,6 +45,7 @@ import ipa
 import media
 import morphology
 import ocr
+import pdf
 import tanglish
 import transcription
 import website
@@ -526,6 +528,17 @@ class IPARequest(BaseModel):
     language: str = "auto"  # "auto" | "en" | "ta"
 
 
+class TranscriptText(BaseModel):
+    title: str = Field("", max_length=300)
+    about: str = Field("", max_length=20000)
+    text: str
+    tanglish: str = ""
+
+
+class PdfRequest(BaseModel):
+    items: list[TranscriptText] = Field(min_length=1, max_length=500)
+
+
 class MorphologyRequest(BaseModel):
     text: str
     language: str = "auto"        # "auto" | "en" | "ta"
@@ -584,6 +597,18 @@ def convert_ipa(req: IPARequest):
     except Exception as e:
         # e.g. eSpeak NG missing — surface a readable message as JSON
         raise HTTPException(500, problem_text(e))
+
+
+@app.post("/api/transcript/pdf")
+def transcript_pdf(req: PdfRequest, request: Request):
+    with _job(current_user(request)) as problem:
+        if problem:
+            raise HTTPException(429, problem)
+        try:
+            data = pdf.make_pdf([item.model_dump() for item in req.items])
+        except Exception as e:
+            raise HTTPException(500, problem_text(e))
+    return Response(data, media_type="application/pdf")
 
 
 # Plain `def` (not async) → threadpool, so the (possibly slow) first-time

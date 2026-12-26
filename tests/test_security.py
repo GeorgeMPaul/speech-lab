@@ -309,6 +309,20 @@ def test_chosen_parts_are_checked_and_times_fit_the_recording(monkeypatch):
     assert seen == [[(2.5, 4), (10, None)], [(2.5, None)], None]
 
 
+def test_pdf_is_only_text():
+    c = browser()
+    assert c.post("/api/transcript/pdf", json={"items": [{"text": "x"}]}).status_code == 401
+    sign_in(c, "asha", person("asha"))
+    text = '<img src="/etc/passwd"><a href="http://x.test/">link</a> \u0bb5\u0ba3\u0b95\u0bcd\u0b95\u0bae\u0bcd'
+    r = c.post("/api/transcript/pdf", json={"items": [{"title": "<h1>t", "text": text}] * 2})
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    with ocr.fitz.open("pdf", r.content) as doc:
+        assert '<imgsrc="/etc/passwd">' in "".join(doc[0].get_text().split())
+        assert not doc[0].get_images() and not doc[0].get_links()
+        assert {"NotoSansRegular", "NotoSansTamilRegular"} <= {f[3].split("+")[-1].replace(" ", "") for f in doc[0].get_fonts()}
+    assert c.post("/api/transcript/pdf", json={"items": []}).status_code == 422
+
+
 def test_one_person_cannot_use_every_place():
     with main._job("a") as p1, main._job("a") as p2, main._job("a") as p3, main._job("a") as p4:
         assert (p1, p2, p3) == (None, None, None) and "several" in p4
