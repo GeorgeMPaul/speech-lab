@@ -617,6 +617,8 @@ def transcribe(
     language: str = Form("auto"),
     model: str = Form("auto"),
     hotwords: str = Form(""),
+    start: float = Form(0),
+    end: float | None = Form(None),
 ):
     ext = Path(file.filename or "").suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -633,6 +635,10 @@ def transcribe(
     hot = hotwords.strip() or None
     if hot and len(hot) > 1000:
         raise HTTPException(400, "Key terms too long (max 1000 characters).")
+
+    # Written so that "nan" and "inf" are refused too.
+    if not 0 <= start < (float("inf") if end is None else end) or end == float("inf"):
+        raise HTTPException(400, "The part to transcribe must end after it starts.")
 
     model_choice = None if model in ("auto", "", None) else model
     if model_choice is not None:
@@ -659,8 +665,12 @@ def transcribe(
         yield json.dumps({"type": "start"}) + "\n"
         try:
             for evt in transcription.transcribe_stream(
-                tmp_path, language=lang, model=model_choice, hotwords=hot
+                tmp_path, language=lang, model=model_choice, hotwords=hot,
+                start=start, end=end,
             ):
+                if evt["type"] == "segment":  # times in the whole recording
+                    evt["start"] = round(evt["start"] + start, 2)
+                    evt["end"] = round(evt["end"] + start, 2)
                 if evt["type"] == "done":
                     evt["filename"] = file.filename
                 yield json.dumps(evt, ensure_ascii=False) + "\n"

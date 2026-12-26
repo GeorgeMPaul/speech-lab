@@ -246,6 +246,8 @@ function jobToRecord(job) {
     text: job.els ? job.els.ta.value : job.text || "",
     tanglish: job.els && job.els.romTa ? job.els.romTa.value : job.tanglish || "",
     segments: job.segments || [],
+    trim: job.trim || null,
+    lineStarts: job.lineStarts || null,
     language: job.language || "",
     duration: job.duration || 0,
     elapsed: job.elapsed || 0,
@@ -370,14 +372,19 @@ function renderJobCard(job) {
   head.append(left, actions);
 
   // Media player (audio or video) so the transcript can be checked against
-  // the recording. Built from the uploaded/stored blob.
+  // the recording, with trimming and replay (replay.js).
   const media = buildMedia(job);
+  const player = media ? Replay.build(job, media) : null;
 
   const ta = document.createElement("textarea");
   ta.className = "job-transcript";
   ta.spellcheck = false;
   ta.placeholder = "Transcript will appear here as it's produced. Edit freely.";
-  ta.addEventListener("input", () => { job.text = ta.value; saveJob(job); });
+  ta.addEventListener("input", () => {
+    Replay.edited(job, "text", ta.value);
+    job.text = ta.value;
+    saveJob(job);
+  });
 
   // Tanglish (romanized Tamil) — hidden until there's something to show.
   const romLabel = document.createElement("p");
@@ -386,17 +393,21 @@ function renderJobCard(job) {
   const romTa = document.createElement("textarea");
   romTa.className = "job-tanglish hidden";
   romTa.spellcheck = false;
-  romTa.addEventListener("input", () => { job.tanglish = romTa.value; saveJob(job); });
+  romTa.addEventListener("input", () => {
+    Replay.edited(job, "tanglish", romTa.value);
+    job.tanglish = romTa.value;
+    saveJob(job);
+  });
 
   const segBox = document.createElement("div");
   segBox.className = "job-segments hidden";
 
   card.append(head);
-  if (media) card.append(media);
+  if (player) card.append(player.box, player.trimBox);
   card.append(ta, romLabel, romTa, segBox);
   jobsBox.appendChild(card);
 
-  job.els = { card, status, ta, romLabel, romTa, segBox, media, tsBtn, copyBtn, dlBtn };
+  job.els = { card, status, ta, romLabel, romTa, segBox, media, player, tsBtn, copyBtn, dlBtn };
 
   // Restore saved content (when re-rendered from storage after a refresh).
   if (job.text) ta.value = job.text;
@@ -407,9 +418,10 @@ function renderJobCard(job) {
     setJobStatus(
       job,
       `Done · ${langLabel}${job.duration ? " · " + fmtTime(job.duration) : ""}` +
-        (job.elapsed ? ` · ${job.elapsed}s` : "")
+        (job.elapsed ? ` · ${job.elapsed}s` : "") + Replay.trimNote(job)
     );
   }
+  if (player) player.connect();
 
   tsBtn.addEventListener("click", () => {
     const showing = !segBox.classList.toggle("hidden");
@@ -432,6 +444,7 @@ function renderSegments(job) {
 /* Remove a single job (card + stored copy). */
 function removeJob(job) {
   if (running && job.status === "running") return;
+  if (job.els.media) job.els.media.pause();
   if (job._url) { URL.revokeObjectURL(job._url); job._url = null; }
   dbDelete(job.id);
   jobs = jobs.filter((j) => j.id !== job.id);
@@ -481,6 +494,7 @@ async function processQueue() {
       setJobStatus(job, `Error: ${err.message}`);
       job.els.status.classList.add("err");
     }
+    Replay.refresh(job);
     saveJob(job); // persist the finished transcript (+ audio) for refresh
     done = jobs.filter((j) => j.status === "done").length;
     updateControls();
@@ -504,15 +518,18 @@ async function transcribeJob(job) {
   if (romLabel) romLabel.classList.add("hidden");
   segBox.innerHTML = "";
   job.segments = [];
+  job.lineStarts = null;
   job.tanglish = "";
+  Replay.refresh(job);
+  const { start: from, end: to } = job.trim || { start: 0, end: null };
 
   const started = Date.now();
   let duration = 0;
-  let lastEnd = 0;
+  let lastEnd = (job.trim && job.trim.start) || 0;
   const tick = setInterval(() => {
     const elapsed = Math.round((Date.now() - started) / 1000);
     if (duration > 0) {
-      const pct = Math.min(99, Math.round((lastEnd / duration) * 100));
+      const pct = Math.min(99, Math.round(((lastEnd - from) / duration) * 100));
       setJobStatus(job, `Transcribing… ${pct}% (${elapsed}s)`);
     } else {
       setJobStatus(job, `Transcribing… ${elapsed}s`);
@@ -523,6 +540,8 @@ async function transcribeJob(job) {
   form.append("file", job.file);
   form.append("language", $("tr-language").value);
   form.append("model", $("tr-model").value);
+  if (from) form.append("start", from);
+  if (to != null) form.append("end", to);
   form.append("hotwords", ($("tr-hotwords") && $("tr-hotwords").value) || "");
 
   try {
@@ -581,7 +600,7 @@ async function transcribeJob(job) {
     job.duration = duration;
     job.elapsed = secs;
     const langLabel = LANG_NAMES[job.language] || job.language || "";
-    setJobStatus(job, `Done · ${langLabel} · ${fmtTime(duration)} · ${secs}s`);
+    setJobStatus(job, `Done · ${langLabel} · ${fmtTime(duration)} · ${secs}s${Replay.trimNote(job)}`);
     job.els.status.classList.remove("err");
   } finally {
     clearInterval(tick);
@@ -604,14 +623,10 @@ function makeSegmentRow(s, job) {
   t.type = "button";
   t.className = "seg-time";
   t.textContent = `${fmtTime(s.start)}–${fmtTime(s.end)}`;
-  t.title = "Jump to this point";
-  // Click a timestamp to seek + play the recording at that moment.
+  t.title = "Play this line";
+  // Click a timestamp to play that line of the recording.
   t.addEventListener("click", () => {
-    const media = job && job.els && job.els.media;
-    if (!media) return;
-    media.currentTime = s.start;
-    media.play().catch(() => {});
-    media.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (job.els.player) job.els.player.playLine(job.segments.indexOf(s));
   });
   const wrap = document.createElement("span");
   wrap.className = "seg-text";
@@ -716,6 +731,8 @@ async function restoreJobs() {
       text: r.text || "",
       tanglish: r.tanglish || "",
       segments: r.segments || [],
+      trim: r.trim || null,
+      lineStarts: r.lineStarts || null,
       language: r.language || "",
       duration: r.duration || 0,
       elapsed: r.elapsed || 0,

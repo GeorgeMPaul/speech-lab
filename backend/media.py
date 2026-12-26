@@ -25,8 +25,12 @@ CODECS = ("mp1", "mp2", "mp3", "aac", "ac3", "eac3", "opus", "vorbis", "flac", "
           "libopus", "libvorbis", "speex", "libspeex", "nellymoser")
 
 
-def load_audio(path: str) -> np.ndarray:
-    """The recording as mono 16 kHz float32, as faster-whisper's own reader gives it."""
+def load_audio(path: str, start: float = 0, end: float | None = None) -> np.ndarray:
+    """The recording as mono 16 kHz float32, as faster-whisper's own reader gives it.
+
+    start and end, in seconds, keep only that part. Reading stops at the end."""
+    first = int(start * SAMPLE_RATE)
+    last = None if end is None else int(end * SAMPLE_RATE)
     resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
     limit = int(MAX_AUDIO_HOURS * 3600 * SAMPLE_RATE)
     parts, total = [], 0
@@ -43,15 +47,22 @@ def load_audio(path: str) -> np.ndarray:
                     frame.pts = None  # ignore broken timestamps
                 for out in resampler.resample(frame):
                     piece = out.to_ndarray().reshape(-1)
+                    kept = piece[max(0, first - total):
+                                 None if last is None else max(0, last - total)]
                     total += len(piece)
                     if total > limit:
                         raise ValueError(f"Recordings can be at most {MAX_AUDIO_HOURS:g} hours long.")
-                    parts.append(piece)
+                    if len(kept):
+                        parts.append(kept)
+                if last is not None and total >= last:
+                    break
     except av.error.FFmpegError as e:
         raise ValueError("This file could not be read as a recording.") from e
     finally:
         del resampler
         gc.collect()  # FFmpeg's resampler is otherwise freed late
+    if total and not parts:
+        raise ValueError("The part you chose starts after the end of the recording.")
     if not parts:
         raise ValueError("This file has no sound in it.")
     return np.concatenate(parts).astype(np.float32) / 32768.0

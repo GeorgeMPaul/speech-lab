@@ -517,6 +517,56 @@ textarea {
 audio.job-media { height: 40px; }
 video.job-media { max-height: 320px; display: block; }
 
+/* Stays in view while a long transcript is corrected. */
+.job-player { position: sticky; top: 0; z-index: 5; background: var(--card); padding: 4px 0 10px; }
+.job-player.unplayable { position: static; }
+.job-player .job-media { margin: 0 0 8px; }
+.job-player video.job-media { max-height: min(320px, 32vh); }
+
+.replay-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.replay-bar .btn { padding: 6px 12px; font-size: 0.85rem; }
+.replay-bar .replay-play { min-width: 74px; border-color: var(--teal); color: var(--teal-dark); }
+.replay-option { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
+.replay-option input[type="checkbox"] { accent-color: var(--teal); width: 16px; height: 16px; }
+.replay-option select { min-width: 0; width: auto; padding: 5px 28px 5px 10px; font-size: 0.85rem; }
+.replay-where { font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.replay-problem { margin: 0; font-size: 0.88rem; color: var(--muted); }
+.segment.current { background: var(--teal-soft); border-radius: 7px; }
+
+/* ---------- Trimming ---------- */
+
+.trim { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.trim summary { cursor: pointer; font-size: 0.9rem; font-weight: 700; color: var(--teal-dark); }
+input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+
+/* Two sliders share one track. Only their handles take the pointer. The wave is
+   inset by half a handle, so that a handle's middle marks its time. */
+.trim-track { position: relative; height: 72px; margin: 10px 0; }
+.trim-wave { position: absolute; inset: 0 8px; background: var(--teal-soft); border-radius: 6px; overflow: hidden; }
+.trim-wave svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--teal); }
+.trim-outside { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--card); opacity: 0.78; }
+.trim-outside.right { left: auto; right: 0; }
+.trim-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--ink); }
+.trim-track input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  position: absolute; inset: 0; z-index: 2;
+  width: 100%; height: 100%; margin: 0; padding: 0;
+  background: none; border: 0; pointer-events: none;
+}
+.trim-track input::-webkit-slider-runnable-track { height: 72px; background: none; }
+.trim-track input::-moz-range-track { height: 72px; background: none; }
+.trim-track input::-webkit-slider-thumb {
+  -webkit-appearance: none; pointer-events: auto; cursor: ew-resize;
+  width: 16px; height: 72px; border: 0; border-radius: 6px; background: var(--amber);
+}
+.trim-track input::-moz-range-thumb {
+  pointer-events: auto; cursor: ew-resize;
+  width: 16px; height: 72px; border: 0; border-radius: 6px; background: var(--amber);
+}
+.trim-track input:focus-visible { outline: none; }
+.trim-track input:focus-visible::-webkit-slider-thumb { outline: 3px solid var(--ink); }
+.trim-track input:focus-visible::-moz-range-thumb { outline: 3px solid var(--ink); }
+
 /* ---------- IPA / Tanglish output ---------- */
 
 .ipa-block {
