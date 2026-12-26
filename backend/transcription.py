@@ -13,9 +13,9 @@ a per-job choice:
 
 Tamil accuracy notes
 --------------------
-Whisper does noticeably better on Tamil when given a short Tamil-language
-"initial_prompt" (it primes the decoder to expect Tamil script) and when the
-decoder isn't allowed to fall back to noisy guesses. We set both below.
+Choosing Tamil already makes Whisper write Tamil script. Don't add an
+"initial_prompt" that tells it to: on some recordings it returned that sentence
+as the whole transcript, in place of what was said.
 """
 
 import os
@@ -108,10 +108,6 @@ if ENV_DEFAULT in MODEL_ALIASES:
 
 # Exposed for /api/health.
 MODEL_SIZE = ENV_DEFAULT
-
-# A short Tamil prime sentence ("This is a Tamil recording. Please write in
-# Tamil.") — nudges Whisper toward Tamil script output.
-TAMIL_INITIAL_PROMPT = "இது ஒரு தமிழ் ஒலிப்பதிவு. தயவுசெய்து தமிழில் எழுதுங்கள்."
 
 # style="colloquial": Whisper learned Tamil mostly from written text, so it
 # "corrects" spoken forms into formal written Tamil (போறேன் -> போகிறேன்,
@@ -279,16 +275,11 @@ def transcribe_stream(
     user_hotwords = hotwords.strip() if hotwords and hotwords.strip() else ""
 
     if colloquial and (decode_language == "ta" or code_mixed):
-        # Spoken-style primer on every window; no formal initial_prompt.
+        # Spoken-style primer on every window.
         primer = COLLOQUIAL_MIX_PRIMER if code_mixed else COLLOQUIAL_TAMIL_PRIMER
         kwargs["hotwords"] = f"{primer} {user_hotwords}".strip()
-    else:
-        # Apply the Tamil prompt only when forcing Tamil, so English / mixed
-        # audio isn't biased toward Tamil script.
-        if decode_language == "ta":
-            kwargs["initial_prompt"] = TAMIL_INITIAL_PROMPT
-        if user_hotwords:
-            kwargs["hotwords"] = user_hotwords
+    elif user_hotwords:
+        kwargs["hotwords"] = user_hotwords
     kwargs["language"] = decode_language
 
     segments_iter, info = whisper.transcribe(audio_input, **kwargs)
