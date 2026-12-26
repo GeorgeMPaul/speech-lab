@@ -834,8 +834,7 @@ input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem
 
 /* ---------- Footer ---------- */
 
-.site-foot { position: relative; min-height: 34px; padding: 14px 64px; background: var(--band); color: var(--on-band); font-size: 0.88rem; }
-.site-foot p:not(.lp) { max-width: calc(var(--wide) - 48px); text-wrap: balance; margin: 0 auto; }
+.site-foot { position: relative; min-height: 34px; background: var(--band); }
 .lp { position: absolute; right: 14px; bottom: 8px; margin: 0; color: var(--edge); font: 400 13px/1.2 var(--font-display); }
 
 @media (prefers-reduced-motion: reduce) {
@@ -848,7 +847,6 @@ input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem
   .player-speed { min-width: 0; }
   .masthead-inner { padding: 16px; flex-wrap: wrap; }
   .controls-row .field { width: 100%; }
-  .site-foot { padding: 14px 16px 30px; }
   .wordmark { font-size: 2.3rem; }
   .masthead .masthead-ipa { display: none; }
   .masthead-controls { gap: 8px; }
