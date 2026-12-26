@@ -267,6 +267,7 @@ function jobToRecord(job) {
     segments: job.segments || [],
     pieces: job.pieces || null,
     heard: job.heard || null,
+    original: job.original || null,
     lineStarts: job.lineStarts || null,
     language: job.language || "",
     duration: job.duration || 0,
@@ -384,12 +385,14 @@ function renderJobCard(job) {
   const viewBtn = btn("Full text", "ghost hidden");
   viewBtn.title = "Switch between the lines and the whole text";
   const copyBtn = btn("Copy", "ghost");
-  const dlBtn = downloadButton("Download", (kind) => {
-    const name = `${job.baseName}-transcript.${kind}`;
-    if (kind === "txt") downloadText(name, jobText(job));
-    else if (kind === "docx") downloadBlob(name, makeDocx([jobForDoc(job)]));
-    else return downloadPdf(name, [jobForDoc(job)]);
-  });
+  const dlBtn = downloadButton("Download", (kind, original) => {
+    const name = `${transcriptName(job, original)}.${kind}`;
+    if (kind === "txt") downloadText(name, jobText(job, original));
+    else if (kind === "docx") downloadBlob(name, makeDocx([jobForDoc(job, original)]));
+    else return downloadPdf(name, [jobForDoc(job, original)]);
+  }, () => job.original ? ""
+    : job.status === "done" ? "Not kept for this earlier transcript. Transcribe again to get it."
+    : "Ready once this is transcribed.");
   const delBtn = btn("Remove", "ghost");
   actions.append(viewBtn, copyBtn, dlBtn, delBtn);
 
@@ -460,17 +463,31 @@ function removeJob(job) {
   updateControls();
 }
 
+const transcriptName = (job, original) => `${job.baseName}-transcript${original ? "-original" : ""}`;
+
+/* The words to give out: as corrected here, or as the model first gave them. */
+function wordsOf(job, original) {
+  const { text, tanglish } = original ? job.original
+    : { text: job.els.ta.value, tanglish: job.els.romTa.value };
+  return { text, tanglish: tanglish.trim() };
+}
+
 /* For a Word or PDF file. */
-function jobForDoc(job) {
-  const about = (LANG_NAMES[job.language] || job.language || "") +
-    (Cuts.note(job) || (job.duration ? " · " + fmtTime(job.duration) : ""));
-  return { title: job.name || "audio", about, text: job.els.ta.value, tanglish: job.els.romTa.value.trim() };
+function jobForDoc(job, original) {
+  // The original covers what was transcribed, whatever has been cut since.
+  const cuts = original ? { pieces: job.heard && job.heard.map((p) => ({ ...p, keep: true })) } : job;
+  const words = wordsOf(job, original);
+  const which = original ? "Original transcript, before corrections"
+    : job.original && (job.original.text !== words.text || job.original.tanglish.trim() !== words.tanglish)
+      ? "Edited transcript" : "";
+  const about = [which, (LANG_NAMES[job.language] || job.language || "") +
+    (Cuts.note(cuts) || (job.duration ? " · " + fmtTime(job.duration) : ""))].filter(Boolean).join(" · ");
+  return { title: job.name || "audio", about, ...words };
 }
 
 /* Combined text for copy/download: transcript, plus Tanglish if present. */
-function jobText(job) {
-  const main = job.els.ta.value;
-  const rom = job.els.romTa ? job.els.romTa.value.trim() : "";
+function jobText(job, original) {
+  const { text: main, tanglish: rom } = wordsOf(job, original);
   if (!rom) return main;
   return `TAMIL\n${main}\n\nTANGLISH\n${rom}\n`;
 }
@@ -559,6 +576,7 @@ async function transcribeJob(job) {
   job.segments = [];
   job.lineStarts = null;
   job.text = job.tanglish = "";
+  job.original = null;
   job.heard = Cuts.kept(job);
   job.els.player.refresh();
 
@@ -631,6 +649,7 @@ async function transcribeJob(job) {
           if (evt.text) ta.value = evt.text;
           job.text = ta.value;
           if (evt.tanglish) showTanglish(job, evt.tanglish);
+          job.original = { text: job.text, tanglish: job.tanglish };
         } else if (evt.type === "error") {
           throw new Error(evt.message);
         }
@@ -752,6 +771,7 @@ async function restoreJobs() {
       pieces: Cuts.fromSaved(r),
       heard: r.heard || Cuts.kept({ pieces: Cuts.fromSaved(r) }),
       lineStarts: r.lineStarts || null,
+      original: r.original || Lines.firstText(r),
       language: r.language || "",
       duration: r.duration || 0,
       elapsed: r.elapsed || 0,
@@ -772,21 +792,28 @@ restoreJobs();
 
 /* ---- download all ---- */
 
-const downloadAll = downloadButton("Download all", (kind) => {
-  const done = jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
+const downloadAll = downloadButton("Download all", (kind, original) => {
+  const ready = jobs.filter((j) => j.status === "done" || (j.text && j.text.trim()));
+  const done = original ? ready.filter((j) => j.original) : ready;
   if (!done.length) return;
+  if (done.length < ready.length) {
+    notify(`Not kept for: ${ready.filter((j) => !j.original).map((j) => j.name || "audio").join(", ")}. ` +
+      "Transcribe again to get it.", { kind: "warn", title: "Some original transcripts are missing" });
+  }
+  const forDoc = done.map((j) => jobForDoc(j, original));
+  const all = `transcripts${original ? "-original" : ""}`;
   // Word and PDF: one document, every transcript under its own heading.
-  if (kind === "docx") return downloadBlob("transcripts.docx", makeDocx(done.map(jobForDoc)));
-  if (kind === "pdf") return downloadPdf("transcripts.pdf", done.map(jobForDoc));
+  if (kind === "docx") return downloadBlob(`${all}.docx`, makeDocx(forDoc));
+  if (kind === "pdf") return downloadPdf(`${all}.pdf`, forDoc);
   const used = {};
   const files = done.map((j) => {
-    let nm = `${j.baseName}-transcript.txt`;
-    if (used[nm]) nm = `${j.baseName}-transcript-${used[nm]++}.txt`;
+    let nm = `${transcriptName(j, original)}.txt`;
+    if (used[nm]) nm = `${transcriptName(j, original)}-${used[nm]++}.txt`;
     else used[nm] = 1;
-    return { name: nm, text: jobText(j) };
+    return { name: nm, text: jobText(j, original) };
   });
-  downloadBlob("transcripts.zip", makeZip(files));
-});
+  downloadBlob(`${all}.zip`, makeZip(files));
+}, () => jobs.some((j) => j.original) ? "" : "Not kept for these earlier transcripts. Transcribe again to get it.");
 downloadAll.classList.add("hidden");
 btnClear.before(downloadAll);
 

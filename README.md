@@ -13,7 +13,8 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    or large-v3, or one of three [Tamil and Indic models](#tamil-and-indic-models).
    Auto uses the Whisper model set in `config.env`.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
-   version. Download as Word (`.docx`), PDF or text, individually or all together. Powered by
+   version. Download as Word (`.docx`), PDF or text, with your corrections or
+   as the model first wrote it, individually or all together. Powered by
    [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running locally.
 2. **Text to IPA** — convert English or Tamil text to the International Phonetic
    Alphabet, with a word-by-word breakdown (plus Tanglish for Tamil). Powered by

@@ -49,6 +49,13 @@ const Lines = (() => {
     return job.lineStarts[field];
   }
 
+  /* What the model first gave, for transcripts saved before it was kept apart.
+     Only where no line can have been split or joined since: null if unsure. */
+  function firstText(record) {
+    if (record.lineStarts || !(record.segments || []).length) return null;
+    return Object.fromEntries(FIELDS.map((field) => [field, joined(record, field)]));
+  }
+
   const has = (job) => job.status === "done" && job.segments.length > 0;
 
   /* ---- one line ---- */
@@ -153,7 +160,7 @@ const Lines = (() => {
 
   /* ---- undo ---- */
 
-  const KEEP = ["pieces", "heard", "segments", "lineStarts", "text", "tanglish", "language", "duration", "elapsed"];
+  const KEEP = ["pieces", "heard", "segments", "lineStarts", "text", "tanglish", "language", "duration", "elapsed", "original"];
   const snapshot = (job) => structuredClone(Object.fromEntries(KEEP.map((k) => [k, job[k] ?? null])));
   const restore = (job, was) => { Object.assign(job, structuredClone(was)); job.segments = job.segments || []; };
 
@@ -271,5 +278,5 @@ const Lines = (() => {
     fit([...box.querySelectorAll("textarea")]);
   }
 
-  return { has, at, startsOf, followCuts, snapshot, restore, remember, undo, redo, typed, render, fit };
+  return { has, firstText, at, startsOf, followCuts, snapshot, restore, remember, undo, redo, typed, render, fit };
 })();
