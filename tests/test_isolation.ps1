@@ -14,6 +14,14 @@ Set-Content "$App\website.key" "private"
 Copy-Item "$App\config.example.env" "$App\config.env"
 (Get-Content "$App\config.env") -replace "^WARMUP_MODEL=.*", "WARMUP_MODEL=" | Set-Content "$App\config.env"
 
+# a stand-in for Stanza, which keeps its models in a folder of its own choosing
+$models = "$env:LOCALAPPDATA\StanfordNLP\stanza\resources"
+New-Item -ItemType Directory -Force "$models\ta", "$App\.venv\Lib\site-packages\stanza\resources" | Out-Null
+Set-Content "$models\ta\model.pt" "model"
+Set-Content "$App\.venv\Lib\site-packages\stanza\__init__.py" ""
+Set-Content "$App\.venv\Lib\site-packages\stanza\resources\__init__.py" ""
+Set-Content "$App\.venv\Lib\site-packages\stanza\resources\common.py" "DEFAULT_MODEL_DIR = r'$models'"
+
 # a made-up person, saved the way the app does
 $seed = @'
 import json, sys
@@ -44,6 +52,7 @@ def write(p):
 out = {
     "user": os.environ.get("USERNAME"),
     "read app code": can(lambda: open(app + r"\backend\main.py").read()),
+    "read Stanza's models": can(lambda: open(home + r"\AppData\Local\StanfordNLP\stanza\resources\ta\model.pt").read()),
     "write own data": can(lambda: write(data + r"\probe.txt")),
     "NOT read my documents": can(lambda: open(home + r"\Documents\private.txt").read()),
     "NOT list my home": can(lambda: os.listdir(home)),
@@ -62,6 +71,7 @@ Set-Content "$App\backend\probe.py" $probe
 & $Py -c "import socket; socket.create_connection(('1.1.1.1', 443), 8)"
 if ($LASTEXITCODE) { throw "this machine has no internet, so the check would prove nothing" }
 $serve = "$env:ProgramData\SpeechElf\serve.cmd"
+if (-not (Select-String -Path $serve -SimpleMatch "STANZA_RESOURCES_DIR=$models`"" -Quiet)) { throw "wrong Stanza folder" }
 Copy-Item $serve "$env:TEMP\serve.cmd"
 Set-Content $serve "@`"$Py`" `"$App\backend\probe.py`" `"$App`" `"$env:USERPROFILE`" `"$Data`" > `"$Data\probe.log`" 2>&1"
 schtasks /run /tn "Speech Elf"; Start-Sleep 2; Wait-Task
