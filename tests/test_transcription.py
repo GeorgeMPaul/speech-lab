@@ -83,10 +83,10 @@ def test_long_pause_starts_a_line_and_every_word_is_kept(silences, monkeypatch):
 @pytest.mark.parametrize("ready, chosen", [
     ({"indic-conformer-ta", "indic-transcribe"}, "indic-conformer-ta"),
     ({"indic-conformer"}, "indic-conformer"), (set(), None)])
-def test_verbatim_tamil_prefers_a_model_that_keeps_informal_words(monkeypatch, ready, chosen):
+def test_auto_tamil_prefers_a_model_that_keeps_informal_words(monkeypatch, ready, chosen):
     monkeypatch.setattr(transcription, "model_status", lambda: [
         {"id": m, "available": m in ready} for m in transcription.MODEL_CHOICES])
-    assert transcription._verbatim_choice(None, "ta") == (chosen, "ta")
+    assert {transcription._auto_choice(None, "ta", v) for v in (True, False)} == {(chosen, "ta")}
 
 
 TWO_PEOPLE = [(0.0, 2.0, 1), (2.2, 4.0, 2), (4.1, 6.0, 1)]
@@ -145,3 +145,54 @@ def test_lines_keep_time_order_when_the_speaker_changes_after_several_pauses(mon
         if e["type"] == "segment"]
     assert [(e["start"], e["end"], e["text"]) for e in lines] == [
         (0.0, 1.0, "S1: ஒரு"), (6.8, 10.0, "S2: (2.0) (2.0) (0.6) நாள்")]
+
+
+@pytest.mark.parametrize("verbatim", [False, True])
+def test_whisper_lines_without_word_times_are_returned(monkeypatch, verbatim):
+    lines = [SimpleNamespace(start=0.0, end=1.0, text=t, words=None) for t in (" Hello there.", " ")]
+    info = SimpleNamespace(language="en", language_probability=1.0, duration=1.0)
+    monkeypatch.setattr(media, "load_audio", lambda *_: np.zeros(16000, np.float32))
+    monkeypatch.setattr(transcription, "find_pauses", lambda *_: [])
+    monkeypatch.setattr(transcription, "get_model", lambda _: SimpleNamespace(
+        transcribe=lambda *_, **__: (iter(lines), info)))
+    events = list(transcription.transcribe_stream("x.wav", language="en", model="large", verbatim=verbatim))
+    assert [e["text"] for e in events if e["type"] == "segment"] == ["Hello there."]
+
+
+def test_impossible_vowel_signs_are_removed():
+    import indic_conformer_ta
+
+    for heard, word in {"நாான்": "நான்", "எெஜென்சி": "எஜென்சி", "சிர்ேன்ச": "சிரேன்ச",
+                        "ெல்லல்ல": "எல்லல்ல", "கு்ட்": "குட்", "க்்": "க்", "போறேன்": "போறேன்",
+                        "கொஞ்சம்": "கொஞ்சம்", "கௌரி": "கௌரி", 
+                        "அஃது": "அஃது", "்": ""}.items():
+        assert indic_conformer_ta.tidy(heard) == word
+
+
+def test_verbatim_english_uses_its_own_model_in_small_letters(monkeypatch):
+    asked = []
+    line = SimpleNamespace(start=0.0, end=1.0, text=" UH I I'M IN", words=None)
+    info = SimpleNamespace(language="en", language_probability=1.0, duration=1.0)
+    monkeypatch.setattr(media, "load_audio", lambda *_: np.zeros(16000, np.float32))
+    monkeypatch.setattr(transcription, "find_pauses", lambda *_: [])
+    monkeypatch.setattr(transcription, "model_status",
+                        lambda: [{"id": "whisper-verbatim", "available": True}])
+    monkeypatch.setattr(transcription, "get_model", lambda size: asked.append(size) or SimpleNamespace(
+        transcribe=lambda *_, **__: (iter([line]), info)))
+    events = list(transcription.transcribe_stream("x.wav", language="en", verbatim=True))
+    assert asked == ["whisper-verbatim"] and events[-1]["text"] == "uh I I'm in"
+    list(transcription.transcribe_stream("x.wav", language="en"))
+    assert asked[-1] == transcription.resolve_model(None, "en")
+
+
+@pytest.mark.parametrize("tamil_at, only_english", [(None, True), (0, False), (19, False)])
+def test_auto_listens_to_the_whole_recording_for_tamil(monkeypatch, tamil_at, only_english):
+    audio = np.zeros(20 * 48000, np.float32)
+    if tamil_at is not None:
+        audio[tamil_at * 48000:(tamil_at + 1) * 48000] = 1
+    monkeypatch.setattr(indic_conformer, "speech_chunks",
+                        lambda *_: [(i * 48000, (i + 1) * 48000) for i in range(20)])
+    monkeypatch.setattr(transcription, "get_model", lambda _: SimpleNamespace(
+        detect_language=lambda a: ("", 1.0, [("ta", 0.9), ("en", 0.1)] if a.any()
+                                   else [("en", 0.9), ("ta", 0.1)])))
+    assert transcription._only_english(audio) is only_english

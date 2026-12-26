@@ -10,12 +10,12 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    transcription: it stays one recording with one transcript. Correct the text line
    by line beside its times, with **replay controls** (replay a line, repeat, slow
    down, skip back). **Pick the model**: Whisper small, medium
-   or large-v3, or one of four [Tamil and Indic models](#tamil-and-indic-models).
+   or large-v3, or one of five [other local models](#tamil-indic-and-verbatim-models).
    **Verbatim** style, the default, aims to keep informal Tamil, repeats and fillers, and
    shows pauses with their length, such as `(2.4)`. **Plain** leaves pauses out.
    For recordings with two or three people, **Speakers** labels each line `S1`, `S2` or
    `S3`, and a name typed once changes them all.
-   Auto uses the Whisper model set in `config.env`, except for Tamil in Verbatim style.
+   Auto uses the Whisper model set in `config.env` only for English in Plain style.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
    version. Download as Word (`.docx`), PDF or text, with your corrections or
    as the model first wrote it, individually or all together. The **edited audio**, with only
@@ -334,12 +334,20 @@ Set via `WHISPER_MODEL` in `config.env`.
 **Recommendation:** `large` for Tamil accuracy if the machine has 8 GB+ RAM;
 otherwise `medium`.
 
-### Tamil and Indic models
+### Tamil, Indic and verbatim models
 
-Four more local models are in the same **Accuracy model** list. A model that
-isn't on this computer is greyed out. In Plain style, "Auto" means Whisper. In
-Verbatim style, "Auto" uses the first of these that is installed for Tamil:
-IndicConformer Tamil, Indic-Transcribe, IndicConformer.
+Five more local models are in the same **Accuracy model** list. A model that
+isn't on this computer is greyed out. For Tamil and mixed
+recordings, "Auto" uses the first of these that is installed: IndicConformer Tamil,
+Indic-Transcribe, IndicConformer. For English in Verbatim style it uses Verbatim
+Whisper, or Whisper if that isn't installed. In Plain style it uses Whisper for English. Whisper leaves out nearly every "uh" and
+many repeats.
+
+In a test on public recordings, Whisper large-v3 wrote 0 of 17 "uh" and "um" sounds and
+Verbatim Whisper wrote all of them. On slurred speech (cerebral palsy, one speaker,
+224 words) Verbatim Whisper got 70 words wrong and Whisper large-v3 got 30. Compare
+both when speech is slurred. (Those transcripts were partly made with Whisper, which
+favours it.)
 
 IndicConformer Tamil also checks the pauses: the voice detector takes some quiet
 speech for silence, and a silence with words in it isn't shown as a pause. Install
@@ -348,6 +356,7 @@ pause shown (default 0.5).
 
 | Model | Languages | Licence | Folder in `backend/models/` |
 |---|---|---|---|
+| Verbatim Whisper ([JacobLinCool/whisper-large-v3-turbo-verbatim-1](https://huggingface.co/JacobLinCool/whisper-large-v3-turbo-verbatim-1)) | English | MIT | `whisper-verbatim-en` |
 | Tamil Whisper ([vasista22/whisper-tamil-large-v2](https://huggingface.co/vasista22/whisper-tamil-large-v2)) | Tamil | Apache 2.0 | `whisper-tamil-large-v2` |
 | IndicConformer Tamil ([OpenVoiceOS export](https://huggingface.co/OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-ta-onnx) of [ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large](https://huggingface.co/ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large)) | Tamil | MIT | `indic-conformer-ta` |
 | IndicConformer ([ai4bharat/indic-conformer-600m-multilingual](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual)) | Tamil (as set up here) | MIT | `indic-conformer-600m` |
@@ -362,19 +371,21 @@ and their terms accepted):
 
 ```
 OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-ta-onnx  10e43940d12106763c3aebe1922b70d37fc0c6fd
+JacobLinCool/whisper-large-v3-turbo-verbatim-1 c7430ca44055c70c9a13d6bcfcdf62baa3cb2902
 vasista22/whisper-tamil-large-v2               3a873037a83df3ef2f62cc40ea38f6568db194d9
 ai4bharat/indic-conformer-600m-multilingual    2a77d305038dfc502fd9464e7d028b90381976cb
 bodhan-ai/indic-transcribe-core                fbc3f7fa0c35b68b5a1ee08f5dfd7c4d8099b0f0
 ```
 
 `hf download <model> --revision <version> --local-dir backend/models/<folder>`
-fetches all but Tamil Whisper as they are. Tamil Whisper must also be converted, in a
-separate environment with `transformers<5`, `torch` and `ctranslate2`. Its
-download has no `tokenizer.json`; save one there first with
+fetches all but the two Whisper models as they are. Those must also be converted, in a
+separate environment with `transformers<5`, `torch` and `ctranslate2`. Their
+downloads have no `tokenizer.json`; save one there first with
 `WhisperTokenizerFast.from_pretrained(folder).backend_tokenizer.save(...)`:
 
 ```
 ct2-transformers-converter --model <download folder> --output_dir backend/models/whisper-tamil-large-v2 --copy_files tokenizer.json preprocessor_config.json --quantization float16
+ct2-transformers-converter --model <download folder> --output_dir backend/models/whisper-verbatim-en --copy_files tokenizer.json preprocessor_config.json --quantization int8
 ```
 
 ### Telling speakers apart

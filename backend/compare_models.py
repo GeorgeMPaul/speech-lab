@@ -38,6 +38,7 @@ LABELS = {
     "small": "Whisper small",
     "medium": "Whisper medium",
     "large": "Whisper large-v3",
+    "whisper-verbatim": "Verbatim Whisper, English",
     "whisper-tamil": "Tamil Whisper large-v2",
     "indic-conformer-ta": "IndicConformer Tamil",
     "indic-conformer": "IndicConformer 600M",

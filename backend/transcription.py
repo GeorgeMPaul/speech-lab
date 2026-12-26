@@ -19,6 +19,7 @@ as the whole transcript, in place of what was said.
 """
 
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -64,29 +65,39 @@ MODEL_ALIASES = {
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 WHISPER_TAMIL_DIR = MODELS_DIR / "whisper-tamil-large-v2"
 WHISPER_TAMIL_PIECE_S = 10.0
+WHISPER_VERBATIM_DIR = MODELS_DIR / "whisper-verbatim-en"
+CONVERTED = {"whisper-tamil": WHISPER_TAMIL_DIR, "whisper-verbatim": WHISPER_VERBATIM_DIR}
 
 # Set up here for Tamil alone. They always write Tamil, whatever is said.
 TAMIL_ONLY_MODELS = {"whisper-tamil", "indic-conformer", "indic-conformer-ta"}
 
-MODEL_CHOICES = (*MODEL_ALIASES, "whisper-tamil", "indic-conformer-ta",
+MODEL_CHOICES = (*MODEL_ALIASES, "whisper-verbatim", "whisper-tamil", "indic-conformer-ta",
                  "indic-conformer", "indic-transcribe")
 
-# What Auto uses for a verbatim transcript of Tamil: the first one installed.
-# Whisper is last because it turns informal Tamil into formal Tamil.
-VERBATIM_TAMIL = ("indic-conformer-ta", "indic-transcribe", "indic-conformer")
+# What Auto uses for Tamil: the first one installed. Whisper is last because it
+# turns informal Tamil into formal Tamil. On phone calls it also wrote words that
+# nobody said, and it left out the Tamil around an English sentence.
+AUTO_TAMIL = ("indic-conformer-ta", "indic-transcribe", "indic-conformer")
+# What it uses for verbatim English. Whisper leaves out nearly every "uh" and repeated sound.
+VERBATIM_ENGLISH = ("whisper-verbatim",)
 
 # Verbatim transcripts show silences at least this long, and start a new line
 # after the longer ones.
 PAUSE_S = float(os.environ.get("PAUSE_SECONDS", "0.5"))
 NEW_LINE_PAUSE_S = 1.0
 
+# To find the language, Auto listens to this many pieces of this length at most.
+LANGUAGE_PIECES = 6
+LANGUAGE_PIECE_S = 8.0
+
 
 def model_status() -> list[dict]:
     """What the UI's model dropdown can offer on this machine."""
     out = [{"id": m, "available": True, "reason": None} for m in MODEL_ALIASES]
-    ready = (WHISPER_TAMIL_DIR / "model.bin").is_file()
-    out.append({"id": "whisper-tamil", "available": ready,
-                "reason": None if ready else "not downloaded"})
+    for name, folder in CONVERTED.items():
+        ready = (folder / "model.bin").is_file()
+        out.append({"id": name, "available": ready,
+                    "reason": None if ready else "not downloaded"})
     ready = indic_conformer_ta.is_downloaded()
     out.append({"id": "indic-conformer-ta", "available": ready,
                 "reason": None if ready else "not downloaded"})
@@ -108,6 +119,8 @@ def check_choice(requested: str, language: str | None) -> str | None:
         return f"The model '{requested}' is not ready: {status['reason']}."
     if language == "en" and requested in TAMIL_ONLY_MODELS:
         return "This model only writes Tamil. Choose Whisper small, medium or large-v3 for English."
+    if language in ("ta", "mix") and requested == "whisper-verbatim":
+        return "This model only writes English. For Tamil, choose Auto."
     return None
 
 # Default model when "Auto" is chosen. Large for every language for best
@@ -170,10 +183,10 @@ def get_model(size: str = "medium"):
             if size not in _models:
                 _models[size] = other[size]()
             return _models[size]
-    if size == "whisper-tamil":
-        source = str(WHISPER_TAMIL_DIR)
-        if not (WHISPER_TAMIL_DIR / "model.bin").is_file():
-            raise RuntimeError("The Tamil Whisper model is not downloaded.")
+    if size in CONVERTED:
+        source = str(CONVERTED[size])
+        if not (CONVERTED[size] / "model.bin").is_file():
+            raise RuntimeError(f"The model {size} is not downloaded.")
     else:
         size = size if size in MODEL_ALIASES else "medium"
         source = MODEL_ALIASES[size]
@@ -215,7 +228,7 @@ def transcribe_stream(
     parts: transcribe only these, joined as one recording (see media.load_audio).
     The times in the events count within the joined recording.
 
-    verbatim: keep to what was said. Auto then uses a Tamil model for Tamil, and
+    verbatim: keep to what was said. Auto then uses its own model for English, and
     pauses are shown with their length in seconds, such as (2.4).
 
     people: how many speak, 1 to 3, or 0 if not known. Unless it is 1, each line
@@ -227,8 +240,8 @@ def transcribe_stream(
         {"type": "done", "text", "tanglish"}                       (final)
     """
     audio_input = media.load_audio(path, parts)
-    if verbatim and model in (None, "auto") and language != "en":
-        model, language = _verbatim_choice(audio_input, language)
+    if model in (None, "auto"):
+        model, language = _auto_choice(audio_input, language, verbatim)
     size = resolve_model(model, language)
     whisper = get_model(size)
     spoken = speakers.turns(audio_input, people) if people != 1 else []
@@ -238,6 +251,8 @@ def transcribe_stream(
     pauses = find_pauses(audio_input, parts) if verbatim else []
     if size in TAMIL_ONLY_MODELS:
         language = "ta"
+    if size == "whisper-verbatim":
+        language = "en"
     if size == "whisper-tamil":
         yield from _whisper_tamil_stream(audio_input, whisper, hotwords, pauses, spoken)
         return
@@ -330,9 +345,14 @@ def transcribe_stream(
     tanglish_parts = []
     left = list(pauses)
     for seg in segments_iter:
+        text = seg.text.strip()
+        if not text:
+            continue
         words = [(w.start, w.word) for w in seg.words or []]
         for start, end, who, said in _by_speaker(seg.start, seg.end, words, spoken):
             line = (_mark_words(said, left) if said else "") or text
+            if size == "whisper-verbatim":  # it writes everything in capitals
+                line = re.sub(r"\bi\b", "I", line.lower())
             line = speakers.label(who) + line
             parts.append(line)
             rom = tanglish.to_tanglish(line) if tanglish.has_tamil(line) else ""
@@ -356,18 +376,31 @@ def transcribe_stream(
     yield {"type": "done", "text": full_text, "tanglish": full_tanglish}
 
 
-def _verbatim_choice(audio, language: str | None) -> tuple[str | None, str]:
+def _only_english(audio) -> bool:
+    """Whether pieces from all over the recording are English. One in Tamil is
+    enough for the Tamil model: it writes the English too, in Tamil letters, but an
+    English model leaves the Tamil out."""
+    chunks = indic_conformer.speech_chunks(audio, VAD_THRESHOLD, LANGUAGE_PIECE_S)
+    chunks = [c for c in chunks if c[1] - c[0] >= 2 * 16000] or chunks
+    if len(chunks) > LANGUAGE_PIECES:
+        chunks = [chunks[round(i * (len(chunks) - 1) / (LANGUAGE_PIECES - 1))]
+                  for i in range(LANGUAGE_PIECES)]
+    model = get_model(resolve_model(None, None))
+    for start, end in chunks:
+        # Only these two are on offer, so a guess of, say, Malayalam means Tamil.
+        odds = dict(model.detect_language(audio[start:end])[2])
+        if odds.get("ta", 0) >= odds.get("en", 0):
+            return False
+    return True
+
+
+def _auto_choice(audio, language: str | None, verbatim: bool) -> tuple[str | None, str]:
     """(model, language) for Auto. None leaves the model to resolve_model."""
     if language is None:
-        # Only these two are on offer, so a guess of, say, Malayalam means Tamil.
-        _, _, odds = get_model(resolve_model(None, None)).detect_language(
-            audio, vad_filter=True, vad_parameters=VadOptions(threshold=VAD_THRESHOLD))
-        odds = dict(odds)
-        language = "en" if odds.get("en", 0) > odds.get("ta", 0) else "ta"
-    if language == "en":
-        return None, language
+        language = "en" if _only_english(audio) else "ta"
     ready = {m["id"] for m in model_status() if m["available"]}
-    return next((m for m in VERBATIM_TAMIL if m in ready), None), language
+    wanted = AUTO_TAMIL if language != "en" else VERBATIM_ENGLISH if verbatim else ()
+    return next((m for m in wanted if m in ready), None), language
 
 
 def _tamil_words(audio) -> list[tuple[float, str]]:
