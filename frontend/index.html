@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261226i">
+<link rel="stylesheet" href="styles.css?v=20261226j">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261226i"></script>
+<script src="theme.js?v=20261226j"></script>
 </head>
 <body>
 
@@ -68,13 +68,15 @@
       <li>Upload a recording only if you have the patient’s consent, or are otherwise allowed to use it. Keep names out of file names.</li>
       <li>Choose the language and a model. <b>Auto</b> uses Whisper. For Tamil, also try <b>Indic-Transcribe</b> and <b>IndicConformer</b>, because each model makes different mistakes. Greyed-out models aren’t installed.</li>
       <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The two Indic models ignore it.</li>
-      <li>Add your files. Each can be up to 200 MB. To transcribe only some of one, open <b>Trim and split</b> under its player and choose where to start and end.</li>
-      <li>To leave out a piece in the middle, play or click to where it begins, press <b>Split here</b>, do the same where it ends, then untick <b>Keep</b> for that part. However you trim and split, it stays one recording with one transcript, and playing it skips what you left out. Times are those of the whole recording.</li>
-      <li>Press <b>Transcribe all</b>. The whole file is still sent and then deleted, but only what you kept is transcribed. The recording itself isn’t cut.</li>
-      <li>Listen again and correct the text before you use it. Click a word, then press <b>Replay line</b> to hear that line again. <b>Repeat</b> keeps playing it, and <b>Speed</b> slows it down.</li>
-      <li>You can do this without leaving the text: <b>Alt+K</b> plays or pauses, <b>Alt+J</b> and <b>Alt+L</b> go back and forward 3 seconds, and <b>Alt+R</b> replays the line. On a Mac, use Option for Alt.</li>
-      <li><b>Timestamps</b> lists every line as first transcribed. Click a time to play that line.</li>
-      <li>Download what you need to keep, as text or as a Word document (.docx). <b>Download all (.docx)</b> puts every transcript in one document. Saved copies stay locked in this browser and don’t appear on your other devices. <b>Clear all</b> deletes them for good.</li>
+      <li>Add your files. Each can be up to 200 MB.</li>
+      <li>To transcribe only some of a recording, cut it on its timeline first. Click to place the playhead, press <b>Split</b>, then click a clip and press <b>Remove clip</b>. Drag a clip’s edges to trim it. <b>Zoom</b> helps with precise cuts, and <b>Undo</b> takes back any step.</li>
+      <li>Press <b>Transcribe all</b>. The whole file is still sent and then deleted, but only the clips you kept are transcribed, as one recording with one transcript. Your file isn’t changed.</li>
+      <li>Listen again and correct the text before you use it. Each line sits beside its time: click the time to hear it, and type in the line to correct it. <b>Enter</b> splits a line, and <b>Backspace</b> at its start joins it to the one above. <b>Full text</b> shows the transcript in one piece.</li>
+      <li>You can still cut afterwards: the lines of a removed clip leave the transcript, and come back if you restore it. Times are always those of the whole recording.</li>
+      <li>The player has 3-second skips, <b>Repeat</b> for the same line or clip, and speeds from 0.5× to 2×.</li>
+      <li>Without leaving the text, <b>Alt+K</b> plays or pauses, <b>Alt+J</b> and <b>Alt+L</b> go back and forward 3 seconds, <b>Alt+R</b> replays the line, and <b>Alt+S</b> splits the clip. On a Mac, use Option for Alt.</li>
+      <li><b>Download</b> gives a Word document. Its arrow offers PDF and text too. Use Word or text if you want to copy Tamil out again, because PDF is only for reading and printing. <b>Download all</b> puts every transcript in one file.</li>
+      <li>Saved copies stay locked in this browser and don’t appear on your other devices. <b>Clear all</b> deletes them for good.</li>
     </ul>
   </details>
 
@@ -117,8 +119,6 @@
 
   <div class="actions">
     <button id="btn-transcribe" class="btn primary" disabled>Transcribe all</button>
-    <button id="btn-download-all" class="btn hidden">Download all (.zip)</button>
-    <button id="btn-download-docx" class="btn hidden" title="One Word document with every transcript">Download all (.docx)</button>
     <button id="btn-clear" class="btn ghost hidden">Clear all</button>
     <span id="tr-status" class="status" role="status"></span>
   </div>
@@ -421,11 +421,14 @@
 
 <footer class="site-foot"><p>Recordings and documents are deleted from the server once they are processed. Saved transcripts stay locked in your own browser.</p><p class="lp">for L.P</p></footer>
 
-<script src="notify.js?v=20261226i"></script>
-<script src="vault.js?v=20261226i"></script>
-<script src="docx.js?v=20261226i"></script>
-<script src="replay.js?v=20261226i"></script>
-<script src="app.js?v=20261226i"></script>
-<script src="ocr.js?v=20261226i"></script>
+<script src="notify.js?v=20261226j"></script>
+<script src="vault.js?v=20261226j"></script>
+<script src="docx.js?v=20261226j"></script>
+<script src="download.js?v=20261226j"></script>
+<script src="lines.js?v=20261226j"></script>
+<script src="timeline.js?v=20261226j"></script>
+<script src="replay.js?v=20261226j"></script>
+<script src="app.js?v=20261226j"></script>
+<script src="ocr.js?v=20261226j"></script>
 </body>
 </html>

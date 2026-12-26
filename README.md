@@ -5,14 +5,15 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
 
 1. **Transcribe** — upload one or many audio files (Tamil or English) at once.
    Each file is transcribed in turn, its transcript streaming in live, and each
-   gets its own editable, downloadable text. **Trim** a recording, or **split** it and
-   leave parts out, before you transcribe it: it stays one recording with one transcript.
-   **Replay controls** (replay a line, repeat, slow down, skip back) help you correct
-   the text. **Pick the model**: Whisper small, medium
+   gets its own editable, downloadable text. A **timeline** with clips cuts a recording as an
+   audio or video editor does (split, trim, remove, undo, zoom), before or after
+   transcription: it stays one recording with one transcript. Correct the text line
+   by line beside its times, with **replay controls** (replay a line, repeat, slow
+   down, skip back). **Pick the model**: Whisper small, medium
    or large-v3, or one of three [Tamil and Indic models](#tamil-and-indic-models).
    Auto uses the Whisper model set in `config.env`.
    Tamil results also come with a **Tanglish** (Tamil written in English letters)
-   version. Download as text or Word (`.docx`), individually or all together. Powered by
+   version. Download as Word (`.docx`), PDF or text, individually or all together. Powered by
    [faster-whisper](https://github.com/SYSTRAN/faster-whisper) running locally.
 2. **Text to IPA** — convert English or Tamil text to the International Phonetic
    Alphabet, with a word-by-word breakdown (plus Tanglish for Tamil). Powered by
@@ -384,6 +385,7 @@ speech-lab/
 │   ├── main.py            # FastAPI app + session auth + static file serving
 │   ├── auth.py            # user accounts (users.json), two-step login, sessions + CLI
 │   ├── media.py           # opens recordings safely
+│   ├── pdf.py             # transcripts as PDF (fonts/: Noto, SIL Open Font License)
 │   ├── check_updates.py   # security updates for the packages
 │   ├── website.py         # collects accounts asked for on a public website (optional)
 │   ├── transcription.py   # faster-whisper wrapper (lazy-loaded models)
@@ -404,7 +406,10 @@ speech-lab/
 │   ├── fonts/             # lettering, served locally (SIL Open Font License)
 │   ├── styles.css
 │   ├── docx.js            # makes Word documents in the browser
-│   ├── replay.js          # trimming, splitting and replay controls for each recording
+│   ├── download.js        # the Download button and its menu
+│   ├── lines.js           # correcting the transcript line by line, and undo
+│   ├── timeline.js        # cutting a recording into clips
+│   ├── replay.js          # playback controls for each recording
 │   └── app.js
 ├── config.example.env     # copied to config.env at the first start
 ├── config.env             # model and path settings (not committed)
@@ -422,6 +427,7 @@ speech-lab/
 |--------|-------------------|---------------------------------------|---------|
 | POST   | `/api/transcribe` | multipart: `file`, `language` (auto/ta/en/mix), `model`, `hotwords`, optional `start` and `end` in seconds (`2,14` and `8,` keep 2–8 and 14 to the end) | NDJSON stream → `{language, duration, text, segments[]}` |
 | POST   | `/api/dictate`    | multipart: `file` (short mic clip), `language`, `hotwords` | `{text, language, tanglish}` |
+| POST   | `/api/transcript/pdf` | JSON: `{items: [{title, about, text, tanglish}]}` | PDF |
 | POST   | `/api/ipa`        | JSON: `{text, language}` (auto/ta/en) | `{language, ipa, words[]}` |
 | POST   | `/api/morphology` | JSON: `{text, language, tamil_engine}` (auto/ta/en · stanza/thamizhi) | `{language, engine, utterances[], summary}` |
 | POST   | `/api/login`      | JSON: `{username, password, code}`    | session cookie |

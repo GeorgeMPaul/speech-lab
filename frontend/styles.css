@@ -405,7 +405,7 @@ textarea {
   margin-top: 10px;
   border-top: 1px solid var(--line);
   padding-top: 8px;
-  max-height: 220px;
+  max-height: 56vh;
   overflow-y: auto;
 }
 
@@ -575,9 +575,12 @@ textarea {
   padding: 6px 0;
   font-size: 0.95rem;
 }
-.segment.has-rom { grid-template-columns: 110px 1fr; }
-.segment .seg-text { display: flex; flex-direction: column; gap: 2px; }
-.segment .seg-rom { color: var(--muted); font-size: 0.86rem; font-style: italic; }
+.segment[hidden] { display: none; }
+.segment textarea { display: block; width: 100%; field-sizing: content; min-height: 0; resize: none; overflow: hidden; padding: 4px 8px; border-color: transparent; border-radius: 6px; background: none; line-height: 1.5; }
+.segment textarea:hover { border-color: var(--line); }
+.segment textarea:focus { background: var(--card); }
+.segment .seg-text { font-size: 1.02rem; }
+.segment .seg-rom { padding-top: 0; color: var(--muted); font-size: 0.9rem; }
 
 /* Clickable timestamp → seeks the player. */
 .seg-time {
@@ -615,56 +618,81 @@ video.job-media { max-height: 320px; display: block; }
 
 .replay-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .replay-bar .btn { padding: 6px 12px; font-size: 0.85rem; }
-.replay-bar .replay-play { min-width: 74px; border-color: var(--teal); color: var(--teal-dark); }
 .replay-option { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--muted); }
 .replay-option input[type="checkbox"] { accent-color: var(--teal); width: 16px; height: 16px; }
 .replay-option select { min-width: 0; width: auto; padding: 5px 28px 5px 10px; font-size: 0.85rem; }
 .replay-where { font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .replay-problem { margin: 0; font-size: 0.88rem; color: var(--muted); }
+.segment { border-left: 3px solid transparent; padding-left: 7px; }
 .segment.current { background: var(--teal-soft); border-radius: 7px; }
+.segment.playing { border-left-color: var(--amber); }
 
-/* ---------- Trimming ---------- */
+/* ---------- Player ---------- */
 
-.trim { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
-.trim summary { cursor: pointer; font-size: 0.9rem; font-weight: 700; color: var(--teal-dark); }
+.player-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  margin-bottom: 8px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--paper-2);
+}
+.player-buttons, .player-options { display: inline-flex; align-items: center; gap: 4px; }
+.player-btn {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer;
+}
+.player-btn:hover { background: var(--teal-soft); }
+.player-btn:focus-visible { outline: 3px solid var(--amber); outline-offset: 1px; }
+.player-btn[aria-pressed="true"] { background: var(--teal); color: var(--paper); }
+.player-btn svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.player-btn .solid { fill: currentColor; stroke: none; }
+.player-btn text { fill: currentColor; stroke: none; font: 700 8.5px var(--font-ui); }
+.player-play { width: 44px; height: 44px; margin: 0 4px; background: var(--gold); color: #1C2B2D; }
+.player-play:hover { background: #F7C46C; }
+.player-track { display: flex; flex: 1 1 220px; align-items: center; gap: 12px; min-width: 0; }
+.player-clock { flex: none; font-size: 0.86rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.player-slider { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 20px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.player-slider::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: linear-gradient(to right, var(--teal) var(--done, 0%), var(--line) var(--done, 0%)); }
+.player-slider::-moz-range-track { height: 5px; border-radius: 5px; background: linear-gradient(to right, var(--teal) var(--done, 0%), var(--line) var(--done, 0%)); }
+.player-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 15px; height: 15px; margin-top: -5px; border: 0; border-radius: 50%; background: var(--teal); }
+.player-slider::-moz-range-thumb { width: 15px; height: 15px; border: 0; border-radius: 50%; background: var(--teal); }
+.player-slider:focus-visible { outline: 3px solid var(--amber); outline-offset: 1px; border-radius: 6px; }
+.player-volume { flex: none; width: 76px; }
+.player-speed { min-width: 0; width: auto; padding: 5px 8px; border-radius: 999px; font-size: 0.86rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.job-player:fullscreen { display: flex; flex-direction: column; justify-content: center; padding: 16px; background: var(--paper); }
+.job-player:fullscreen video.job-media { flex: 1; min-height: 0; max-height: none; }
+video.job-media { cursor: pointer; }
+
+/* ---------- Timeline ---------- */
+
+.timeline { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.tl-zoom { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 0.85rem; color: var(--muted); }
+.tl-scroll { height: 112px; margin: 10px 0; overflow-x: auto; overflow-y: hidden; border-radius: 6px; background: var(--paper-2); }
+.tl-inner { position: relative; width: 100%; height: 100%; cursor: pointer; }
+.tl-canvas { position: sticky; left: 0; display: block; }
+.tl-clips { position: absolute; inset: 20px 0 0; }
+.tl-clip { position: absolute; top: 0; bottom: 0; border: 2px solid var(--teal); border-radius: 6px; }
+.tl-clip.out { border: 1px dashed var(--line); background: var(--paper-2); opacity: 0.86; }
+.tl-clip.chosen { border-color: var(--amber); }
+.tl-edge { position: absolute; top: 0; bottom: 0; width: min(10px, 40%); background: var(--teal); cursor: ew-resize; touch-action: none; }
+.tl-edge.start { left: 0; border-radius: 3px 0 0 3px; }
+.tl-edge.end { right: 0; border-radius: 0 3px 3px 0; }
+.chosen > .tl-edge { background: var(--amber); }
+.tl-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; margin-left: -1px; background: var(--ink); pointer-events: none; }
+.tl-playhead::before { content: ""; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: var(--ink); }
+.tl-info { font-size: 0.85rem; }
+.tl-which { font-weight: 700; min-width: 92px; }
+.tl-total { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-message { margin: 8px 0 0; font-size: 0.88rem; color: var(--muted); }
 input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 
-/* Two sliders share one track. Only their handles take the pointer. The wave is
-   inset by half a handle, so that a handle's middle marks its time. */
-.trim-track { position: relative; height: 72px; margin: 10px 0; }
-.trim-wave { position: absolute; inset: 0 8px; background: var(--teal-soft); border-radius: 6px; overflow: hidden; }
-.trim-wave svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: var(--teal); }
-.trim-outside { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--card); opacity: 0.78; }
-.trim-outside.right { left: auto; right: 0; }
-.trim-wave { cursor: pointer; }
-.trim-piece { position: absolute; top: 0; bottom: 0; z-index: 1; }
-.trim-piece.split { border-left: 3px solid var(--amber); }
-.trim-piece.out { background: repeating-linear-gradient(45deg, var(--card) 0 7px, transparent 7px 10px); }
-.trim-pieces { list-style: none; margin: 10px 0 0; padding: 0; }
-.trim-pieces li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; }
-.trim-pieces .btn { padding: 4px 10px; font-size: 0.82rem; }
-.trim-pieces .replay-option { color: var(--ink); font-variant-numeric: tabular-nums; }
-.trim-pieces .out .replay-option { color: var(--muted); text-decoration: line-through; }
-.trim-playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--ink); }
-.trim-track input[type="range"] {
-  -webkit-appearance: none; appearance: none;
-  position: absolute; inset: 0; z-index: 2;
-  width: 100%; height: 100%; margin: 0; padding: 0;
-  background: none; border: 0; pointer-events: none;
-}
-.trim-track input::-webkit-slider-runnable-track { height: 72px; background: none; }
-.trim-track input::-moz-range-track { height: 72px; background: none; }
-.trim-track input::-webkit-slider-thumb {
-  -webkit-appearance: none; pointer-events: auto; cursor: ew-resize;
-  width: 16px; height: 72px; border: 0; border-radius: 6px; background: var(--amber);
-}
-.trim-track input::-moz-range-thumb {
-  pointer-events: auto; cursor: ew-resize;
-  width: 16px; height: 72px; border: 0; border-radius: 6px; background: var(--amber);
-}
-.trim-track input:focus-visible { outline: none; }
-.trim-track input:focus-visible::-webkit-slider-thumb { outline: 3px solid var(--ink); }
-.trim-track input:focus-visible::-moz-range-thumb { outline: 3px solid var(--ink); }
+/* ---------- Download button with a menu ---------- */
+
+.split-btn { position: relative; display: inline-flex; }
+.split-btn > .btn:first-child { border-radius: 999px 0 0 999px; border-right: 0; }
+.split-btn > .split-more { border-radius: 0 999px 999px 0; padding-left: 9px; padding-right: 11px; }
+.split-more::after { content: ""; display: block; width: 7px; height: 7px; margin-top: -4px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.split-menu { position: absolute; z-index: 20; top: calc(100% + 4px); right: 0; min-width: 150px; padding: 5px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.3); }
+.split-menu button { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 0.9rem; text-align: left; cursor: pointer; }
+.split-menu button:hover, .split-menu button:focus-visible { background: var(--teal-soft); }
 
 /* ---------- IPA / Tanglish output ---------- */
 
@@ -815,6 +843,9 @@ input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem
 }
 
 @media (max-width: 560px) {
+  .player-buttons { width: 100%; justify-content: center; }
+  .player-options { width: 100%; justify-content: space-between; }
+  .player-speed { min-width: 0; }
   .masthead-inner { padding: 16px; flex-wrap: wrap; }
   .controls-row .field { width: 100%; }
   .site-foot { padding: 14px 16px 30px; }
