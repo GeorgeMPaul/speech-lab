@@ -67,19 +67,20 @@ MAX_OCR_MB = int(os.environ.get("MAX_OCR_MB", "100"))
 #
 # Paths reachable without a session — signing in and asking for an account.
 PUBLIC_PATHS = {"/login.html", "/account.html", "/styles.css", "/vault.js", "/favicon.ico",
-                "/api/login", "/api/request", "/api/request/confirm"}
+                "/api/login", "/api/request", "/api/request/confirm",
+                "/fonts/parisienne-latin-ext.woff2", "/fonts/parisienne-latin.woff2", "/fonts/quicksand-latin-ext.woff2", "/fonts/quicksand-latin.woff2"}
 MAX_PUBLIC_BYTES = 4096  # largest body accepted from someone not signed in
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    # Pages may only talk to this server (plus Google Fonts for lettering), so
+    # Pages may only talk to this server (the lettering is local too), so
     # a script slipped into a page can't send transcripts elsewhere by fetch.
     "Content-Security-Policy": (
         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; img-src 'self' data: blob:; "
         "media-src 'self' blob:; connect-src 'self'; object-src 'none'; "
         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     ),
