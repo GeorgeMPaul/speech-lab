@@ -1,0 +1,3 @@
+# Kept byte for byte: Windows batch files need CRLF line endings.
+*.bat -text
+config.example.env -text

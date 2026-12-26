@@ -56,20 +56,46 @@ The interface is themeable (light / dark) with a calm, artsy "voice clinic" look
 **Privacy:** audio, text and documents are processed only on this machine. No
 cloud APIs, no API keys, no recurring cost. Internet is needed once to install
 dependencies and download the Whisper model — and afterwards only if you use
-the app from another device. (Pages also load their lettering from Google Fonts.)
+the app from another device. Nothing on the pages loads
+from the internet either.
 
 ---
 
 ## Quick start (Windows)
 
-1. Install [Python 3.11+](https://www.python.org/downloads/) — tick **"Add Python to PATH"** during install.
-2. Install [eSpeak NG for Windows](https://github.com/espeak-ng/espeak-ng/releases) — download the `.msi` installer and accept defaults.
-3. *(For the OCR tab)* Install [Tesseract for Windows](https://github.com/UB-Mannheim/tesseract/wiki) — see below.
-4. Double-click **`run.bat`**.
+Everything runs on your own computer. You need 64-bit Windows 10 or 11, about 8 GB
+of free memory for the most accurate model, about 15 GB of free disk space, and
+a phone with an authenticator app such as Google Authenticator.
 
-First run installs dependencies; the first transcription downloads the Whisper
-model. It also asks for a password and an authenticator app for each account.
-The app opens at <http://localhost:8000>, on this computer only.
+**Set up, once**
+
+1. Install [Python 3.12, 3.13 or 3.14](https://www.python.org/downloads/) — tick **"Add Python to PATH"** during install.
+2. On this page choose **Code → Download ZIP**, and unzip it somewhere that isn't
+   copied to a cloud (not OneDrive, Google Drive or Dropbox).
+3. *(For Text to IPA)* Install [eSpeak NG](https://github.com/espeak-ng/espeak-ng/releases) — the `.msi` installer, with its defaults.
+4. *(For the OCR tab)* Install [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) — see below.
+5. Double-click **`run.bat`**. The first start downloads several GB and can take a long time.
+6. In the black window, choose a username and a password of at least 12 characters,
+   then scan the QR code with the authenticator app.
+7. The browser opens <http://localhost:8000>, which only this computer can open. If
+   it doesn't load yet, wait a minute and refresh. Sign in and save the recovery
+   key: it is shown once.
+8. Try a short recording without patient data. The speech model (about 3 GB)
+   finishes downloading before the first transcript appears.
+
+**Each time:** double-click `run.bat` and keep its window open. Close it to stop.
+
+**With no internet at all:** use `run-offline.bat`. Use each model once with
+`run.bat` first, so that it is on the computer.
+
+**Less than 8 GB of free memory:** open `config.env` (made at the first start) in Notepad
+and change `large` to `medium` on both lines.
+
+**Forgotten password:** run `.venv\Scripts\python backend\auth.py add YOUR-USERNAME`
+in this folder. You need the recovery key to open what you saved before.
+
+**Keep patient data safe:** turn on BitLocker or device encryption, lock the screen, and
+remember that downloaded transcripts are ordinary files that Speech Elf no longer protects.
 
 ## Quick start (Mac)
 
@@ -291,10 +317,13 @@ speech-lab/
 │   ├── account.html       # ask for an account or a reset
 │   ├── people.html        # approve requests
 │   ├── vault.js           # encrypts each person's saved copies in the browser
+│   ├── fonts/             # lettering, served locally (SIL Open Font License)
 │   ├── styles.css
 │   └── app.js
+├── config.example.env     # copied to config.env at the first start
 ├── config.env             # model and path settings (not committed)
 ├── run.bat                # Windows launcher (this computer only)
+├── run-offline.bat        # the same, without contacting the internet
 └── run-public-demo.bat    # public Cloudflare link, demos only
 ```
 
