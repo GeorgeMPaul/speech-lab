@@ -1,27 +1,62 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sign in · Speech Elf</title>
 <meta name="description" content="Sign in to Speech Elf.">
-<link rel="stylesheet" href="styles.css?v=20261226d">
+<link rel="stylesheet" href="styles.css?v=20261226e">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js"></script>
-
-
+<script src="theme.js?v=20261226e"></script>
 </head>
 <body>
 
-<div class="login-wrap">
+<div class="login-page">
+<div class="login-hero">
+  <div class="login-words">
+    <h1 class="wordmark">Speech&nbsp;Elf</h1>
+    <p class="masthead-ipa">/spiːtʃ ɛlf/ · a little magic for every voice</p>
+    <p>A tool for SLPs, including transcription, IPA, morphology and text extraction</p>
+  </div>
+  <svg class="elf" viewBox="0 0 520 480" role="img" aria-label="An elf listening to a sound wave that becomes the Tamil word vanakkam">
+    <circle cx="285" cy="270" r="205" class="elf-disc"/>
+    <g fill="#f0b450"><rect x="4" y="141" width="8" height="18" rx="4"/><rect x="19" y="133" width="8" height="34" rx="4"/><rect x="34" y="121" width="8" height="58" rx="4"/><rect x="49" y="135" width="8" height="30" rx="4"/><rect x="64" y="112" width="8" height="76" rx="4"/><rect x="79" y="94" width="8" height="112" rx="4"/><rect x="94" y="118" width="8" height="64" rx="4"/><rect x="109" y="104" width="8" height="92" rx="4"/><rect x="124" y="130" width="8" height="40" rx="4"/><rect x="139" y="120" width="8" height="60" rx="4"/><rect x="154" y="137" width="8" height="26" rx="4"/><rect x="169" y="143" width="8" height="14" rx="4"/></g>
+    <!-- shoulders -->
+    <path d="M130 480c4-72 62-104 155-104s151 32 155 104z" fill="#d99021"/>
+    <path d="M300 376c86 3 136 36 140 104H330z" fill="#b97a18"/>
+    <path d="M222 382l28 44 35-24 35 24 28-44-63-14z" fill="#f3faf8"/>
+    <path d="M256 340h58v42q-29 26-58 0z" fill="#d99a72"/>
+    <!-- ears -->
+    <path d="M196 262C160 226 118 212 84 212c10 44 50 88 116 92z" fill="#f2bd96"/>
+    <path d="M190 270c-26-24-52-36-78-42 14 28 42 50 80 58z" fill="#d99a72"/>
+    <path d="M374 262c36-36 78-50 112-50-10 44-50 88-116 92z" fill="#e3a67d"/>
+    <path d="M380 270c26-24 52-36 78-42-14 28-42 50-80 58z" fill="#c98660"/>
+    <!-- face -->
+    <path d="M190 236h190v34c0 58-42 100-95 100s-95-42-95-100z" fill="#f2bd96"/>
+    <path d="M330 236h50v34c0 58-42 100-95 100 34-20 52-70 45-134z" fill="#e3a67d"/>
+    <path d="M186 268c0-30 6-50 14-58h170c8 8 14 28 14 58-10-18-22-28-36-32-40 12-86 12-126 0-14 4-26 14-36 32z" fill="#5b3420"/>
+    <g fill="none" stroke="#3a2015" stroke-width="6" stroke-linecap="round"><path d="M228 284q14-13 28 0M314 284q14-13 28 0M258 326q27 22 54 0"/></g>
+    <path d="M284 292q-9 16 3 18" fill="none" stroke="#c98660" stroke-width="5" stroke-linecap="round"/>
+    <circle cx="222" cy="312" r="13" fill="#e8906f" opacity=".55"/><circle cx="348" cy="312" r="13" fill="#d97c5b" opacity=".55"/>
+    <!-- hat -->
+    <path d="M182 214C196 128 262 66 372 58c30-2 48 12 52 30-28-8-46 0-50 14 10 34 14 72 14 112z" fill="#79c4bb"/>
+    <path d="M330 72c14-8 28-13 42-14 30-2 48 12 52 30-28-8-46 0-50 14 10 34 14 72 14 112h-56c8-52 8-100-2-142z" fill="#55a39a"/>
+    <rect x="170" y="200" width="230" height="36" rx="18" fill="#f3faf8"/>
+    <path d="M330 200h52a18 18 0 010 36h-60q10-16 8-36z" fill="#cfe5e1"/>
+    <path d="M424 74l6 15 15 6-15 6-6 15-6-15-15-6 15-6z" fill="#f0b450"/>
+    <!-- text -->
+    <g transform="translate(300 424)"><path d="M14-34h176a14 14 0 0114 14v46a14 14 0 01-14 14H14A14 14 0 010 26v-46a14 14 0 0114-14z" fill="#fff"/>
+    <text x="102" y="14" text-anchor="middle" font-size="31" font-weight="600" fill="#1c2b2d" font-family="'Noto Sans Tamil','Nirmala UI',sans-serif">வணக்கம்</text></g>
+  </svg>
+</div>
+<main class="login-wrap">
+  <button class="theme-toggle" type="button" aria-label="Switch between light and dark mode" title="Switch between light and dark mode">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
   <form class="login-card" id="login-form" method="post" action="/login.html" autocomplete="on">
-    <div class="login-brand">
-      <span class="brand-mark" aria-hidden="true">✦</span>
-      <h1>Speech&nbsp;Elf</h1>
-      <p>/spiːtʃ ɛlf/ · a little magic for every voice</p>
-    </div>
-
+    <h2>Sign in</h2>
     <label class="field">
       <span class="field-label">Username</span>
       <input type="text" id="login-username" name="username"
@@ -76,10 +111,20 @@
     <p class="login-links"><button type="button" class="link" id="recovery-lost">I don't have the key</button></p>
   </form>
 
-  <p class="login-foot">We value patient confidentiality — audio and text stay private.</p>
+  <details class="help">
+    <summary>Help with signing in</summary>
+    <ul>
+      <li><b>New here?</b> Choose <b>Create an account</b>, link your phone, and give the approval code you are shown to the administrator in person or by phone.</li>
+      <li><b>The code doesn’t work?</b> Set your phone’s clock to automatic and use the next code. Each code works once.</li>
+      <li><b>Forgot your password or lost your phone?</b> Use the link above, then give the administrator the new approval code.</li>
+      <li><b>Too many attempts?</b> Wait the time shown, then try again.</li>
+    </ul>
+  </details>
+  <p class="lp">for L.P</p>
+</main>
 </div>
 
-<script src="vault.js?v=20261226d"></script>
-<script src="login.js?v=20261226d"></script>
+<script src="vault.js?v=20261226e"></script>
+<script src="login.js?v=20261226e"></script>
 </body>
 </html>

@@ -1,22 +1,42 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>People · Speech Elf</title>
 <meta name="description" content="Approve Speech Elf accounts.">
-<link rel="stylesheet" href="styles.css?v=20261226d">
+<link rel="stylesheet" href="styles.css?v=20261226e">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js"></script>
-
-
+<script src="theme.js?v=20261226e"></script>
 </head>
 <body>
 
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="wordmark" href="/">Speech&nbsp;Elf</a>
+    <div class="masthead-controls">
+      <a class="people-link" href="/">Back</a>
+      <button class="theme-toggle" type="button" aria-label="Switch between light and dark mode" title="Switch between light and dark mode">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
 <main class="people-wrap">
-  <p><a class="link" href="/">Back to Speech Elf</a></p>
   <h1>People</h1>
+  <details class="help">
+    <summary>How this works</summary>
+    <ul>
+      <li><b>New person:</b> they open Speech Elf’s address and choose <b>Create an account</b>. When public access is on, they don’t need Tailscale. When it is off, they need it, and you share this computer with them there.</li>
+      <li><b>Approve:</b> speak to the person, type the approval code they give you, and press <b>Approve</b>. There are no emails, so look here for new requests.</li>
+      <li><b>Forgotten password or lost phone:</b> they ask for a reset on the sign-in page, and you approve it the same way. Only their recovery key opens what they saved before.</li>
+      <li><b>Something looks wrong:</b> remove the person, press <b>Sign everyone out</b>, or stop new requests.</li>
+      <li><b>Turn public access off:</b> double-click <b>go-private.bat</b> in the Speech Elf folder on this computer. <b>go-public.bat</b> turns it on.</li>
+    </ul>
+  </details>
 
   <h2>Waiting for you</h2>
   <p>Approve only people you know. If a request asks for an approval code, get it from
@@ -37,7 +57,8 @@
   </div>
   <p class="status" id="security-status" role="status"></p>
 </main>
+<footer class="site-foot"><p class="lp">for L.P</p></footer>
 
-<script src="people.js?v=20261226d"></script>
+<script src="people.js?v=20261226e"></script>
 </body>
 </html>

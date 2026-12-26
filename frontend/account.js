@@ -4,7 +4,7 @@ let draft = null;
 if (new URLSearchParams(location.search).has("reset")) {
   el("title").textContent = "Reset your login";
   el("intro").textContent = "Enter your username and choose a new password. You will also " +
-    "link your authenticator app again. The person who runs Speech Elf has to approve the " +
+    "link your authenticator app again. The administrator has to approve the " +
     "reset. Until then, your old login keeps working.";
 }
 
