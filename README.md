@@ -206,6 +206,8 @@ this computer as well as through the public link. The first account is made when
 - **Approving:** open **People** at the top of the app. It shows how many requests
   are waiting; there are no emails. Speak to the person, type the code they give
   you, and approve. The code proves the request is really theirs.
+- **Asked on the website:** see below. These requests show a name and email address
+  instead of a code.
 - **If the approver is locked out:** run `add` with their name on this computer.
 
 ```
@@ -214,7 +216,30 @@ this computer as well as through the public link. The first account is made when
 .venv\Scripts\python backend\auth.py remove meera
 ```
 
-How it works:
+### Accounts asked for on a public website (optional)
+
+People can ask for an account on a website before they can reach this computer.
+This is off unless `website.key` exists, so a copy you run for yourself never
+contacts a website.
+
+- **What the website sees:** nothing readable. The visitor's browser hashes the
+  password, makes the authenticator key and encrypts it all for this computer
+  (P-256 ECDH, HKDF-SHA256, AES-256-GCM). The website keeps the sealed request for up
+  to 14 days.
+- **Collecting:** this computer asks the website for requests every 5 minutes and
+  when **People** is opened. It signs each call (Ed25519), saves the requests here and
+  then deletes them there. Nothing connects in. `run-offline.bat` never does this.
+- **Approving:** there is no approval code, so approve only a person *and* an exact
+  email address you recognise. Then share this computer with that address in Tailscale.
+- **Limits:** such a request can only become a new account. It can't reset a login or
+  replace an existing name.
+- **What you rely on:** the website supplies the encrypting page, so whoever can change
+  the website could change that page. Protect that account with two-step login.
+- **Set up:** `.venv\Scripts\python backend\website.py setup https://example.org` makes
+  `website.key` and prints the two public keys for the website. Keep the file private.
+  If it is lost or seen by someone else, delete it, run this again and update the website.
+
+### How it works
 
 - Passwords: at least 12 characters, stored only as salted PBKDF2-SHA256 hashes
   (600,000 rounds). The authenticator keys in `users.json` have to be readable by
@@ -305,6 +330,7 @@ speech-lab/
 ├── backend/
 │   ├── main.py            # FastAPI app + session auth + static file serving
 │   ├── auth.py            # user accounts (users.json), two-step login, sessions + CLI
+│   ├── website.py         # collects accounts asked for on a public website (optional)
 │   ├── transcription.py   # faster-whisper wrapper (lazy-loaded models)
 │   ├── ipa.py             # phonemizer/espeak-ng wrapper, Tamil auto-detect
 │   ├── tanglish.py        # Tamil → Tanglish romanization

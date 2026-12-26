@@ -379,9 +379,14 @@ def end_session(token: str) -> None:
 # changes nothing until the approver accepts it, and for that they must type the
 # approval code, which only the person who made the request has been shown. So
 # nobody can take over a name by asking first and hoping for a quick click.
+#
+# Requests from the public website (see website.py) have no such code. They carry
+# a name and email address for the approver to recognise, and can only become a
+# new account: approving one never touches an existing login.
 
 REQUEST_DAYS = 7
 MAX_REQUESTS = 20
+MAX_WEB_REQUESTS = 30        # counted apart, so neither can crowd out the other
 DRAFT_SECONDS = 15 * 60
 NEW_NAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{1,31}")
 CODE_LETTERS = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
@@ -403,6 +408,15 @@ def load_requests() -> dict:
     return {k: r for k, r in saved.items() if r["created"] > limit}
 
 
+def _asked_here(waiting: dict) -> int:
+    return sum(1 for r in waiting.values() if r.get("source") != "web")
+
+
+def _find_name(username: str, users: dict) -> str | None:
+    """Names differing only in capitals are the same person, never a new one."""
+    return next((u for u in users if u.lower() == username.lower()), None)
+
+
 def _full() -> LoginError:
     return LoginError(503, "Too many requests are waiting. Ask the person who runs "
                            "Speech Elf to go through them, then try again.")
@@ -419,7 +433,7 @@ def start_request(username: str, password: str, address: str) -> dict:
     wait = _by_request.begin(_address_group(address))
     if wait:
         raise LoginError(429, f"Too many requests. Try again in {(wait + 59) // 60} min.", wait)
-    if len(load_requests()) >= MAX_REQUESTS:
+    if _asked_here(load_requests()) >= MAX_REQUESTS:
         raise _full()
 
     secret = new_totp_secret()
@@ -429,8 +443,7 @@ def start_request(username: str, password: str, address: str) -> dict:
     finally:
         slot.release()
     now, draft_id = time.time(), secrets.token_urlsafe(24)
-    # Names differing only in capitals are the same person, never a new one.
-    name = next((u for u in load_users() if u.lower() == username), username)
+    name = _find_name(username, load_users()) or username
     with _store_lock:
         for k in [k for k, d in _drafts.items() if now - d["created"] > DRAFT_SECONDS]:
             del _drafts[k]
@@ -454,7 +467,7 @@ def confirm_request(draft_id: str, code: str) -> str:
             raise LoginError(400, "That code did not match. Check that the phone's clock "
                                   "is set automatically, then try the next code.")
         waiting = load_requests()
-        if len(waiting) >= MAX_REQUESTS:
+        if _asked_here(waiting) >= MAX_REQUESTS:
             raise _full()
         del _drafts[draft_id]
         approval = "".join(secrets.choice(CODE_LETTERS) for _ in range(8))
@@ -467,6 +480,23 @@ def confirm_request(draft_id: str, code: str) -> str:
     return f"{approval[:4]}-{approval[4:]}"
 
 
+def add_web_request(request_id: str, asked: dict) -> bool:
+    """Keep a checked request from the website. False if too many are waiting."""
+    with _store_lock:
+        waiting = load_requests()
+        if request_id not in waiting:
+            if len(waiting) - _asked_here(waiting) >= MAX_WEB_REQUESTS:
+                return False
+            waiting[request_id] = {
+                "username": asked["username"], "login": asked["login"], "created": time.time(),
+                "address": "website", "code": "", "source": "web",
+                "name": asked["name"], "email": asked["email"],
+            }
+            _save(REQUESTS_FILE, {"requests": waiting})
+            _log("REQUESTED", asked["username"], "website")
+    return True
+
+
 def decide_request(request_id: str, approve: bool, code: str, admin: str) -> str:
     with _store_lock:
         waiting = load_requests()
@@ -474,12 +504,19 @@ def decide_request(request_id: str, approve: bool, code: str, admin: str) -> str
         if not r:
             raise LoginError(404, "That request is no longer waiting.")
         name = r["username"]
+        web = r.get("source") == "web"
         if approve:
-            typed = hashlib.sha256(_tidy(code).encode()).hexdigest()
-            if not hmac.compare_digest(typed, r["code"]):
-                raise LoginError(400, "That is not this request's code. Check with the "
-                                      "person themselves before you approve.")
-            set_login(name, r["login"])  # also ends their old sessions
+            if web:
+                if _find_name(name, read_users()):
+                    raise LoginError(409, f"The username '{name}' is already in use. Refuse this "
+                                          "request and ask them to choose another one.")
+                set_login(name, {**r["login"], "name": r["name"], "email": r["email"]})
+            else:
+                typed = hashlib.sha256(_tidy(code).encode()).hexdigest()
+                if not hmac.compare_digest(typed, r["code"]):
+                    raise LoginError(400, "That is not this request's code. Check with the "
+                                          "person themselves before you approve.")
+                set_login(name, r["login"])  # also ends their old sessions
             for where in ("remote", "local"):
                 _by_account.success(f"{where}:{name}")
             waiting = {k: x for k, x in waiting.items() if x["username"] != name}
@@ -492,14 +529,26 @@ def decide_request(request_id: str, approve: bool, code: str, admin: str) -> str
 
 def people() -> dict:
     users = load_users()
+    waiting = load_requests()
+
+    def about(k: str, r: dict) -> dict:
+        out = {"id": k, "username": r["username"], "reset": r["username"] in users,
+               "created": r["created"], "address": r["address"]}
+        if r.get("source") == "web":
+            # Two requests for one person: one of them may not be theirs.
+            twice = any(j != k and x.get("source") == "web"
+                        and (x["email"].lower() == r["email"].lower()
+                             or x["username"] == r["username"]) for j, x in waiting.items())
+            out |= {"web": True, "name": r["name"], "email": r["email"], "twice": twice,
+                    "taken": bool(_find_name(r["username"], users))}
+        return out
+
     return {
-        "waiting": [
-            {"id": k, "username": r["username"], "reset": r["username"] in users,
-             "created": r["created"], "address": r["address"]}
-            for k, r in sorted(load_requests().items(), key=lambda kv: kv[1]["created"])
-        ],
+        "waiting": [about(k, r) for k, r in
+                    sorted(waiting.items(), key=lambda kv: kv[1]["created"])],
         "users": [
-            {"username": u, "admin": bool(rec.get("admin")), "ready": bool(rec.get("totp"))}
+            {"username": u, "admin": bool(rec.get("admin")), "ready": bool(rec.get("totp")),
+             "name": rec.get("name", ""), "email": rec.get("email", "")}
             for u, rec in sorted(users.items())
         ],
     }

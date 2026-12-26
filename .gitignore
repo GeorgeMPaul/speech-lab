@@ -3,7 +3,8 @@ users.json
 .session_secret
 config.env
 requests.json
-*.json.tmp
+website.key
+*.tmp
 logs/
 
 .venv/

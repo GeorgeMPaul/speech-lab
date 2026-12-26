@@ -12,6 +12,7 @@ Endpoints:
     POST /api/login         — {username, password, code} → session cookie
     POST /api/request       — ask for an account or a reset; /confirm finishes it
     GET  /api/people        — approver only: who is waiting; POST /decide
+    POST /api/people/check  — approver only: fetch requests made on the website
     POST /api/vault         — store my locked data key (see frontend/vault.js)
     POST /api/logout        — clears the session cookie
     GET  /api/me            — current logged-in user
@@ -40,6 +41,7 @@ import morphology
 import ocr
 import tanglish
 import transcription
+import website
 
 # Audio + video containers. faster-whisper decodes via PyAV, which extracts
 # the audio track from video files automatically — no separate ffmpeg step.
@@ -286,6 +288,15 @@ def decide(req: Decision, request: Request):
     return {"username": auth.decide_request(req.id, req.approve, req.code, admin)}
 
 
+@app.post("/api/people/check")
+def check_website(request: Request):
+    current_admin(request)
+    try:
+        return {"on": website.enabled(), "new": website.collect()}
+    except website.WebsiteError as e:
+        return {"on": True, "new": 0, "problem": str(e)}
+
+
 @app.post("/api/vault")
 def save_vault(req: VaultKeys, request: Request):
     auth.set_vault(current_user(request), req.model_dump())
@@ -302,6 +313,11 @@ def _clear_leftovers():
                 item.unlink()
             except OSError:
                 pass  # in use
+
+
+@app.on_event("startup")
+def _watch_website():
+    website.start()
 
 
 @app.on_event("startup")
