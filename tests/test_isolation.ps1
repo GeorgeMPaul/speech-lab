@@ -77,10 +77,13 @@ Remove-Item "$App\backend\probe.py"
 # ---- the app itself, started and stopped as run.bat does
 schtasks /run /tn "Speech Elf"
 $ok = $false
-foreach ($i in 1..60) {
-    try { $ok = (Invoke-WebRequest http://127.0.0.1:8000/login.html -UseBasicParsing).StatusCode -eq 200; break } catch { Start-Sleep 1 }
+foreach ($i in 1..15) {
+    try { $ok = (Invoke-WebRequest http://127.0.0.1:8000/login.html -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200; break } catch { Start-Sleep 1 }
 }
+(Get-ScheduledTask "Speech Elf").State
+(Get-ScheduledTaskInfo "Speech Elf").LastTaskResult
 Get-Content "$Data\server.log"
+if (-not $ok) { Get-Content $serve; Get-CimInstance Win32_Process -Filter "name='python.exe' or name='cmd.exe'" | Select-Object ProcessId, CommandLine | Format-List }
 if (-not $ok) { throw "the app did not start" }
 $use = @'
 import io, sys, time
