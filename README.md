@@ -27,7 +27,7 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    `flookup` on PATH, or set `THAMIZHI_FLOOKUP`; the FST models download
    automatically on first use). Language models download once on first
    analysis, then everything runs offline.
-4. **OCR** — pull the text out of uploaded documents, whether they're *digital*
+4. **Text extraction** (OCR) — pull the text out of uploaded documents, whether they're *digital*
    PDFs (with a real text layer) or *scanned* pages and photos. Every page is
    classified: digital pages are read straight from the embedded text layer
    (perfect, instant) via [PyMuPDF](https://pymupdf.readthedocs.io), scans are
@@ -38,7 +38,7 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    scans). Everything is configurable from the page: languages, engine, DPI,
    page range, image cleanup (deskew / denoise / contrast / binarize /
    sharpen / invert), plus one-click presets (Clean scan · Photo · Dense text ·
-   Faint/handwriting). Results carry the **full OCR record** — per-page text,
+   Faint/handwriting). Results carry the **full record** — per-page text,
    block/line/word geometry, per-word confidence, skew and rotation angles,
    detected script and orientation, confidence histograms and low-confidence
    word lists — viewable as text, a page-by-page breakdown, a sortable word
@@ -75,7 +75,7 @@ a phone with an authenticator app such as Google Authenticator.
 2. On this page choose **Code → Download ZIP**, and unzip it somewhere that isn't
    copied to a cloud (not OneDrive, Google Drive or Dropbox).
 3. *(For Text to IPA)* Install [eSpeak NG](https://github.com/espeak-ng/espeak-ng/releases) — the `.msi` installer, with its defaults.
-4. *(For the OCR tab)* Install [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) — see below.
+4. *(For Text extraction)* Install [Tesseract](https://github.com/UB-Mannheim/tesseract/wiki) — see below.
 5. Double-click **`run.bat`**. The first start downloads several GB and can take a long time.
 6. In the black window, choose a username and a password of at least 12 characters,
    then scan the QR code with the authenticator app.
@@ -104,7 +104,7 @@ remember that downloaded transcripts are ordinary files that Speech Elf no longe
 
 ```bash
 brew install espeak-ng
-brew install tesseract tesseract-lang   # OCR tab (tesseract-lang adds Tamil etc.)
+brew install tesseract tesseract-lang   # Text extraction (tesseract-lang adds Tamil etc.)
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt
 python backend/auth.py setup            # password + authenticator app
@@ -112,9 +112,9 @@ cd backend && uvicorn main:app --host 127.0.0.1 --port 8000
 # app at http://localhost:8000
 ```
 
-## Setting up OCR
+## Setting up Text extraction
 
-The OCR tab works with either engine — install one, or both and switch between
+The Text extraction tab works with either engine — install one, or both and switch between
 them in the UI. The tab tells you exactly what's missing and how to fix it, so
 you can also just open it and read the notice.
 
@@ -149,7 +149,7 @@ more slowly.
 | **Faint / handwriting-ish** | Pale photocopies, forms, block handwriting. Slowest, most aggressive cleanup. |
 
 Then tweak anything: **Document handling** decides whether an existing PDF text
-layer is trusted (`Auto`), ignored (`Force OCR` — useful when a PDF has a bad
+layer is trusted (`Auto`), ignored (`Read every page as a scan` — useful when a PDF has a bad
 OCR layer already baked in), or used exclusively (`Text layer only` — instant,
 never runs OCR). Under **Advanced**, `PSM` controls how the page is segmented
 (6 = one uniform block, 11 = sparse/scattered text), and **Min confidence**
@@ -291,7 +291,7 @@ From then on `run.bat` starts Speech Elf as the Windows user `SpeechElf`, which 
 your private files, change the program or connect out. Use every model once before
 this, and run it again after you add a model or move the folder. Closing the `run.bat`
 window then doesn't stop Speech Elf: press a key in that window, or run
-`schtasks /end /tn "Speech Elf"`. For Tamil pages in OCR, use Tesseract unless EasyOCR's
+`schtasks /end /tn "Speech Elf"`. For Tamil pages in Text extraction, use Tesseract unless EasyOCR's
 Tamil model was downloaded before. `-Undo` at the end of the command reverses it. Files outside your own user folder
 that every user of the computer may read, on a second drive for example, stay readable.
 

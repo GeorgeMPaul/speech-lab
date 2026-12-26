@@ -923,7 +923,7 @@ def _pick_engine(s: Settings) -> str:
     if _easyocr_status().get("ok"):
         return "easyocr"
     raise RuntimeError(
-        "No OCR engine is available. Install Tesseract "
+        "No text extraction engine is available. Install Tesseract "
         "(https://github.com/UB-Mannheim/tesseract/wiki, then set TESSERACT_CMD "
         "in config.env) or run: pip install easyocr"
     )

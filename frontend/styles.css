@@ -673,7 +673,9 @@ video.job-media { max-height: 320px; display: block; }
   .masthead .masthead-ipa { display: none; }
   .masthead-controls { gap: 8px; }
   .people-link { padding: 0 12px; }
-  .tabs { padding: 0 16px; gap: 22px; }
+  .tabs { padding: 0 16px; gap: 14px; }
+  .tab { font-size: 0.95rem; }
+  .tab small { font-size: 0.7rem; }
   main { padding: 24px 16px 48px; }
   .segment { grid-template-columns: 80px 1fr; }
   select { min-width: 100%; }
