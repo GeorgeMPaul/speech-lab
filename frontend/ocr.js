@@ -345,8 +345,16 @@
       : "";
   }
 
-  $("btn-ocr-clear").addEventListener("click", () => {
+  // Results are not saved in the browser, so say so before they go.
+  const atRisk = () => running ? "A document is still being read."
+    : jobs.some((j) => j.status === "done" && !j.taken) ? "Extracted text isn't kept when you leave." : "";
+  lossChecks.push(atRisk);
+
+  $("btn-ocr-clear").addEventListener("click", async () => {
     if (running) return;
+    if (atRisk() && !await ask("Text you haven't copied or downloaded will be lost.",
+      { title: "Clear all documents?", yes: "Clear all", danger: true })) return;
+    if (running) return; // started while the question was open
     jobs = [];
     jobsBox.innerHTML = "";
     setStatus($("ocr-status"), "");
@@ -432,9 +440,11 @@
     job.els = { card, status, bar, fill, summary, tabs, body, views,
                 copyBtn, txtBtn, jsonBtn, pdfBtn };
 
-    copyBtn.addEventListener("click", () => copyText(copyBtn, job.text));
-    txtBtn.addEventListener("click", () =>
-      downloadText(`${job.baseName}-ocr.txt`, job.text));
+    copyBtn.addEventListener("click", () => { copyText(copyBtn, job.text); job.taken = true; });
+    txtBtn.addEventListener("click", () => {
+      downloadText(`${job.baseName}-ocr.txt`, job.text);
+      job.taken = true;
+    });
     jsonBtn.addEventListener("click", () =>
       downloadText(`${job.baseName}-ocr.json`, JSON.stringify(fullResult(job), null, 2)));
     pdfBtn.addEventListener("click", () => downloadSearchablePdf(job, pdfBtn));
@@ -600,6 +610,7 @@
         placeholder="Extracted text appears here as each page finishes. Edit freely."></textarea>`;
       view.querySelector("textarea").addEventListener("input", (e) => {
         job.text = e.target.value;
+        job.taken = false;
       });
     }
     const ta = view.querySelector("textarea");

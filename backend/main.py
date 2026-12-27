@@ -439,7 +439,7 @@ def confirm_account(req: ConfirmRequest):
 def people(request: Request):
     current_admin(request)
     return {**auth.people(), "open": auth.requests_open(), "warnings": auth.warnings(),
-            "public": auth.PUBLIC_FILE.exists()}
+            "public": auth.PUBLIC_FILE.exists(), "backup": auth.backup_status()}
 
 
 @app.post("/api/people/decide")
@@ -503,6 +503,12 @@ def _clear_leftovers():
                 item.unlink()
             except OSError:
                 pass  # in use
+
+
+@app.on_event("startup")
+def _back_up_accounts():
+    if auth.USERS_FILE.exists():
+        auth.back_up_users()
 
 
 @app.on_event("startup")

@@ -8,6 +8,7 @@ public.on
 requests.off
 website.key
 *.tmp
+backups/
 logs/
 
 .venv/

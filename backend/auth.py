@@ -85,6 +85,48 @@ def _save(path: Path, data: dict) -> None:
 
 def save_users(users: dict) -> None:
     _save(USERS_FILE, {"users": users})
+    back_up_users()
+
+
+# users.json also holds the only copy of everyone's locked data keys. Without it
+# nobody can open what they saved, not even with a recovery key.
+BACKUPS = DATA / "backups"
+KEEP_BACKUPS = 30  # one file for each day on which something changed or the app started
+_backup_problem = ""
+
+
+def back_up_users() -> None:
+    """The latest accounts of each day, here and in BACKUP_DIR if one is set. A
+    problem never stops the app: it is shown on the People page."""
+    global _backup_problem
+    _backup_problem = ""
+    try:
+        if not read_users():
+            return  # never put nothing in the place of a good copy
+        now = USERS_FILE.read_bytes()
+    except Exception:
+        _backup_problem = "The accounts file can't be read, so it wasn't backed up."
+        return
+    second = os.environ.get("BACKUP_DIR", "").strip().strip('"')
+    for folder in [BACKUPS] + ([Path(second)] if second else []):
+        try:
+            if folder == BACKUPS:
+                folder.mkdir(exist_ok=True)
+            tmp = folder / "users.json.tmp"
+            tmp.write_bytes(now)
+            os.replace(tmp, folder / f"users-{time.strftime('%Y-%m-%d')}.json")
+            for old in sorted(folder.glob("users-????-??-??.json"))[:-KEEP_BACKUPS]:
+                old.unlink()
+        except OSError:
+            _backup_problem = ("The accounts file could not be backed up to the second folder. "
+                               "Is the drive connected?" if folder != BACKUPS else
+                               "The accounts file could not be backed up. Is the disk full?")
+
+
+def backup_status() -> dict:
+    days = [p.stem[6:] for p in BACKUPS.glob("users-????-??-??.json")]
+    return {"last": max(days, default=""), "problem": _backup_problem,
+            "second": bool(os.environ.get("BACKUP_DIR", "").strip())}
 
 
 _store_lock = threading.RLock()  # one change to users.json / requests.json at a time

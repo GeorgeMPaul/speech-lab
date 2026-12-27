@@ -95,7 +95,12 @@ async function act(url, body, done) {
   } catch (e) { notify(e.message, { kind: "error" }); }
 }
 
-function showSecurity(open, w, isPublic) {
+function showSecurity(open, w, isPublic, backup) {
+  el("backup").textContent = backup.problem || (backup.last
+    ? `The accounts file was last backed up on ${new Date(backup.last + "T12:00").toLocaleDateString()}, ` +
+      (backup.second ? "also to the second folder." : "on this disk only. See BACKUP_DIR in the README for a second copy.")
+    : "The accounts file has not been backed up yet.");
+  el("backup").classList.toggle("error", !!backup.problem || !backup.last);
   el("public").textContent = isPublic
     ? "Public access is on: anyone on the internet can open the sign-in page."
     : "Public access is off: only this computer and your private network can open Speech Elf.";
@@ -130,8 +135,8 @@ el("sign-out-all").addEventListener("click", async () => {
 
 async function load() {
   try {
-    const { waiting, users, open, warnings, public: isPublic } = await api("/api/people");
-    showSecurity(open, warnings, isPublic);
+    const { waiting, users, open, warnings, public: isPublic, backup } = await api("/api/people");
+    showSecurity(open, warnings, isPublic, backup);
     el("waiting").replaceChildren(...(waiting.length
       ? waiting.map((r) => card(r, isPublic)) : [make("p", "status", "No requests.")]));
     el("users").replaceChildren(...users.map((u) => {

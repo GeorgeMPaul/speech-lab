@@ -284,6 +284,11 @@ then create their account in the app.
   Without it they are lost. Saved copies don't move between browsers.
 - This means no routine access for whoever runs the computer, not that access is
   impossible: a file has to be readable here while it is being transcribed.
+- **Backups:** `users.json` also holds everyone's locked keys, so losing it would make every
+  saved transcript unreadable. The app keeps a copy for each day it changes, the last 30, in
+  `backups` beside it. Set `BACKUP_DIR` in `config.env` for a second copy on another drive.
+  To restore: stop the app, copy the newest good one over `users.json`, and start it again.
+  Protect these copies like a password. A person you remove stays in older copies.
 - `logs/login.log` records sign-ins, failures and blocks with time and address.
 
 ---
