@@ -157,9 +157,10 @@ def _fetch(address: str, target, size: int, sha: str) -> None:
             if part.stat().st_size < size:
                 raise OSError("the connection was lost")
             with open(part, "rb") as f:
-                if hashlib.file_digest(f, "sha256").hexdigest() != sha:
-                    part.unlink()
-                    raise OSError("the file was damaged on the way")
+                found = hashlib.file_digest(f, "sha256").hexdigest()
+            if found != sha:
+                part.unlink()
+                raise OSError("the file was damaged on the way")
             os.replace(part, target)
             return
         except urllib.error.HTTPError as e:
