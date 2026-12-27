@@ -8,6 +8,7 @@ public.on
 requests.off
 website.key
 *.tmp
+backups/
 logs/
 
 .venv/
@@ -19,3 +20,4 @@ backend/models/
 
 # Model comparison output: contains full transcripts
 comparison/
+build/

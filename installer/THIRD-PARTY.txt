@@ -1,0 +1,13 @@
+Speech Elf itself is under the MIT licence (see LICENSE). The installed version also
+contains programs by others, each under its own licence:
+
+  Python                    Python Software Foundation Licence   https://www.python.org
+  Tesseract OCR             Apache Licence 2.0                   https://github.com/tesseract-ocr/tesseract
+  eSpeak NG                 GNU GPL version 3 or later           https://github.com/espeak-ng/espeak-ng
+  phonemizer                GNU GPL version 3 or later           https://github.com/bootphon/phonemizer
+  PyMuPDF                   GNU AGPL version 3                   https://github.com/pymupdf/PyMuPDF
+  Stanza Tamil models       CC BY-NC-SA (from the treebank)      https://stanfordnlp.github.io/stanza
+  Python packages           see each package's folder in python/ (…dist-info)
+
+The source code of Speech Elf, and of how this version was put together, is at
+https://github.com/GeorgeMPaul/speech-lab

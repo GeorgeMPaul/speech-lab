@@ -140,35 +140,46 @@ const Vault = (() => {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const data = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: tag(user, id, part) }, key, bytes);
-    await store("items", "readwrite", (s) => ask(s.put({ user, id, part, iv, data })));
+    return { user, id, part, iv, data };
   }
 
   const open = (key, r) => crypto.subtle.decrypt(
     { name: "AES-GCM", iv: r.iv, additionalData: tag(r.user, r.id, r.part) }, key, r.data);
 
-  /* The recording never changes, so it is only written the first time. */
-  async function put(user, key, record, withMedia) {
+  /* `rev` is the number of the saved copy this one was made from, or null for a new
+     one. → { rev } once saved. If another tab has saved or removed it since, nothing
+     is written: → { other: "changed" } or { other: "gone" }. The recording never
+     changes, so it is only written the first time, together with its transcript. */
+  async function put(user, key, record, rev) {
     const { blob, ...rest } = record;
-    if (withMedia && blob) await seal(user, key, record.id, "media", await blob.arrayBuffer());
-    await seal(user, key, record.id, "text", new TextEncoder().encode(JSON.stringify(rest)));
+    const isNew = rev == null;
+    const rows = [await seal(user, key, record.id, "text", new TextEncoder().encode(JSON.stringify(rest)))];
+    if (isNew && blob) rows.push(await seal(user, key, record.id, "media", await blob.arrayBuffer()));
+    return store("items", "readwrite", async (s) => {
+      const now = await ask(s.get([user, record.id, "text"]));
+      if (isNew ? now : !now || (now.rev || 0) !== rev) return { other: now ? "changed" : "gone" };
+      rows[0].rev = isNew ? 1 : rev + 1;
+      for (const row of rows) s.put(row);
+      return { rev: rows[0].rev };
+    });
   }
 
-  /* → { records, locked, lastId }; locked = saved under a key that was given up. */
+  /* → { records: [{ …, rev }], locked }; locked = saved under a key that was given up. */
   async function all(user, key) {
     const rows = await store("items", "readonly", (s) => ask(s.getAll(mine(user))));
     const records = [];
-    let locked = 0, lastId = 0;
+    let locked = 0;
     for (const r of rows) {
-      lastId = Math.max(lastId, r.id);
       if (r.part !== "text") continue;
       try {
         const rec = JSON.parse(new TextDecoder().decode(await open(key, r)));
         const m = rows.find((x) => x.id === r.id && x.part === "media");
         rec.blob = m ? new Blob([await open(key, m)], { type: rec.mime || "" }) : null;
+        rec.rev = r.rev || 0;
         records.push(rec);
       } catch { locked++; }
     }
-    return { records, locked, lastId };
+    return { records, locked };
   }
 
   const remove = (user, id) =>
@@ -179,10 +190,12 @@ const Vault = (() => {
   const oldCount = () => oldStore("readonly", (s) => ask(s.count()));
 
   /* Encrypt them all for this person first; only then delete the open ones. */
-  async function claimOld(user, key, firstId) {
+  async function claimOld(user, key, newId) {
     const old = await oldStore("readonly", (s) => ask(s.getAll()));
-    let id = firstId;
-    for (const r of old) await put(user, key, { ...r, id: id++ }, true);
+    for (const r of old) {
+      const saved = await put(user, key, { ...r, id: newId() }, null);
+      if (saved.other) throw new Error("not saved");
+    }
     await oldStore("readwrite", async (s) => { for (const r of old) await ask(s.delete(r.id)); });
   }
 

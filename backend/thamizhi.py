@@ -28,9 +28,11 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+import places
+
 REPO_ZIP_URL = "https://github.com/sarves/thamizhi-morph/archive/refs/heads/master.zip"
 
-MODELS_DIR = Path(__file__).resolve().parent / "models" / "thamizhi"
+MODELS_DIR = places.MODELS / "thamizhi"
 FSTS_DIR = MODELS_DIR / "fsts"
 
 FOMA_INSTALL_HINT = (

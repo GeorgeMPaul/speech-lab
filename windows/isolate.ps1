@@ -104,6 +104,12 @@ New-Item -ItemType Directory -Force $Base, $Data, "$Data\tmp", "$Data\home" | Ou
 $mine = "*$($Me.User.Value)"
 Run icacls $Base /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "${mine}:(OI)(CI)F" "*${Sid}:(OI)(CI)RX" /Q
 Run icacls $Data /grant:r "*${Sid}:(OI)(CI)M" /Q
+$set = Get-Content "$App\config.env" -ErrorAction SilentlyContinue | Where-Object { $_ -match "^BACKUP_DIR=\S" }
+if ($set) {
+    $Backup = @($set)[-1].Split("=", 2)[1].Trim().Trim('"')
+    if (Test-Path $Backup) { Run icacls $Backup /grant:r "*${Sid}:(OI)(CI)M" /Q }
+    else { Write-Host "The folder in BACKUP_DIR was not found, so there is no second backup: $Backup" }
+}
 foreach ($p in $Readable) {
     $rights = if (Test-Path $p -PathType Container) { "(OI)(CI)RX" } else { "R" }
     Run icacls $p /grant:r "*${Sid}:$rights" /Q

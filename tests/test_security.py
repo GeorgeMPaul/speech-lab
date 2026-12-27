@@ -379,3 +379,37 @@ def test_pages_run_only_script_files():
         text = (ROOT / "frontend" / name).read_text(encoding="utf-8")
         for asset in re.findall(r'(?:src|href)="([\w.]+\.(?:js|css))', text):
             assert f"/{asset}" in main.PUBLIC_PATHS, asset
+
+
+# ---------- backups of the accounts file ----------
+
+def test_accounts_are_backed_up_each_day(tmp_path, monkeypatch):
+    here, second = tmp_path / "backups", tmp_path / "second"
+    here.mkdir(), second.mkdir()
+    monkeypatch.setattr(auth, "BACKUPS", here)
+    monkeypatch.setenv("BACKUP_DIR", str(second))
+    for n in range(35):
+        (here / f"users-2020-01-{n:02d}.json").write_text("{}")
+    person("asha")
+    today = f"users-{time.strftime('%Y-%m-%d')}.json"
+    for folder in (here, second):
+        assert (folder / today).read_bytes() == auth.USERS_FILE.read_bytes()
+    assert len(list(here.iterdir())) == auth.KEEP_BACKUPS
+    assert auth.backup_status() == {"last": today[6:16], "problem": "", "second": True}
+
+    # A damaged or empty file never takes the place of a good copy.
+    good = (here / today).read_bytes()
+    for bad in ("{", '{"users": {}}'):
+        auth.USERS_FILE.write_text(bad)
+        auth.back_up_users()
+        assert (here / today).read_bytes() == good
+
+
+def test_failed_backup_is_reported_and_does_not_stop_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setattr(auth, "BACKUPS", tmp_path / "backups")
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path / "unplugged"))
+    secret = person("asha", admin=True)
+    c = browser()
+    assert sign_in(c, "asha", secret).status_code == 200
+    assert "second folder" in c.get("/api/people").json()["backup"]["problem"]
+    assert not (tmp_path / "unplugged").exists()

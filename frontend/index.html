@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261227b">
+<link rel="stylesheet" href="styles.css?v=20261227f">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261227b"></script>
+<script src="theme.js?v=20261227f"></script>
 </head>
 <body>
 
@@ -68,7 +68,8 @@
       <li>Upload a recording only if you have the patient’s consent, or are otherwise allowed to use it. Keep names out of file names.</li>
       <li>Choose the language and a model. For Tamil, compare more than one model, because each makes different mistakes. Greyed-out models aren’t installed.</li>
       <li><b>Verbatim</b> aims to keep what was said, as it was said. For Tamil, <b>Auto</b> uses a model that keeps informal words, repeats and sounds such as “ah”. It writes English words in Tamil letters, often misspelt, and it can miss words. For English, <b>Auto</b> uses a model that keeps “uh”, repeats and broken-off sounds, in small letters and without full stops. It gets more words wrong than Whisper when speech is slurred, so compare it with Whisper large-v3 then. Always check it against the recording.</li>
-      <li>In Verbatim, <b>(2.4)</b> marks a pause of 2.4 seconds. Pauses under half a second aren’t shown. Long sounds aren’t marked: add colons yourself where a sound is held, as in போ::றேன். Pauses and colons aren’t counted as words in Morphology.</li>
+      <li>In Verbatim, <b>(2.4)</b> marks a pause of 2.4 seconds. Pauses under half a second aren’t shown. Two colons mark a held sound, as in போ::றேன்: 0.4 seconds or longer in English, 0.5 in Tamil. Only clear, steady sounds are found. In a test on English stuttering, fewer than half of the clips with a held sound were marked, so add the others yourself. Tamil has long vowels anyway, so some marks there are ordinary speech. Marks need <b>Auto</b> or a Whisper model. Pauses and colons aren’t counted as words in Morphology.</li>
+      <li>In the lines, a wavy underline shows a word the model was unsure of. In tests, more than half of these were wrong, but it also misses wrong words, so still listen to everything. The underline goes when you correct the word.</li>
       <li>If more than one person speaks, choose how many under <b>Speakers</b>. Each line then starts with a label: <b>S1</b> is whoever speaks first. Type a name such as Patient beside S1 to change it everywhere. The app can mix people up, above all in short replies or when they talk at once, so check the labels. To correct one line, change its label in the text.</li>
       <li><b>Plain</b> leaves pauses out. For English, <b>Auto</b> then uses Whisper, which tidies the text and leaves out “uh” and repeats. For Tamil it uses the same model as in Verbatim, because Whisper turns informal Tamil into written Tamil and can write words nobody said.</li>
       <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The Indic models ignore it.</li>
@@ -80,7 +81,7 @@
       <li>The player has 3-second skips, <b>Repeat</b> for the same line or clip, and speeds from 0.5× to 2×.</li>
       <li>Without leaving the text, <b>Alt+K</b> plays or pauses, <b>Alt+J</b> and <b>Alt+L</b> go back and forward 3 seconds, <b>Alt+R</b> replays the line, and <b>Alt+S</b> splits the clip. On a Mac, use Option for Alt.</li>
       <li><b>Download</b> gives the edited transcript, with your corrections, as a Word document. Its arrow offers PDF and text too, the original transcript as the model wrote it, and the edited audio: the clips you kept, as one MP3 or WAV recording. WAV keeps the full sound quality, for example for Praat. For a video you get only its sound. Use Word or text if you want to copy Tamil out again, because PDF is only for reading and printing. <b>Download all</b> puts every transcript in one file.</li>
-      <li>Saved copies stay locked in this browser and don’t appear on your other devices. <b>Clear all</b> deletes them for good.</li>
+      <li>Saved copies stay locked in this browser and don’t appear on your other devices. The app tells you if one couldn’t be saved, so download it then. If you change the same transcript in two tabs, both versions are kept. <b>Clear all</b> deletes them for good.</li>
     </ul>
   </details>
 
@@ -228,6 +229,10 @@
     <ul>
       <li>Paste a transcript, one utterance per line. Speaker labels such as <b>C:</b> at the start of a line are recognised.</li>
       <li>For Tamil, choose an engine: <b>Stanza</b>, or <b>ThamizhiMorph</b> for more detail if it is installed.</li>
+      <li>With two or more speakers, each has a column of their own.</li>
+      <li><b>Leave out fillers and repeats</b> takes out sounds such as “uh” and ஆஹ், words said again straight away, and broken-off words ending in a dash, as SALT does. It also takes out meant repeats such as சின்ன சின்ன or “very very”, so check what each line lists as left out.</li>
+      <li>MLU counts each line, and each sentence ending in a full stop, as one utterance. Put each utterance on its own line first.</li>
+      <li>Tamil tense is read from the verb’s ending. A dash means that the ending doesn’t settle it, as in வந்தா.</li>
       <li>Check Tamil roots by hand before you rely on them. Stanza has given போல் as the root of போனான், where போ is right.</li>
       <li>Copy or download the report before you leave, because it isn’t saved.</li>
     </ul>
@@ -249,6 +254,10 @@
         <option value="stanza" selected>Stanza</option>
         <option value="thamizhi">ThamizhiMorph</option>
       </select>
+    </label>
+
+    <label class="replay-option">
+      <input type="checkbox" id="morph-leave-out" checked> Leave out fillers and repeats
     </label>
   </div>
 
@@ -287,6 +296,8 @@
     </div>
 
     <h3 class="words-title">Summary <span class="meta">SALT-style measures</span></h3>
+    <div id="morph-notes"></div>
+    <div class="table-scroll hidden"><table id="morph-speakers" class="morph-table"></table></div>
     <div id="morph-summary" class="morph-summary"></div>
 
     <h3 class="words-title">Utterances</h3>
@@ -302,7 +313,10 @@
     <summary>How to use this</summary>
     <ul>
       <li>Start with a preset, then pick every language in the document.</li>
-      <li>For Tamil pages, choose <b>Tesseract</b> unless EasyOCR’s Tamil model is installed.</li>
+      <li>Pages that lie sideways or upside down are turned, shadows are evened out, and a missing language is added when a page is plainly written in it.</li>
+      <li>Tamil is always read with Tesseract. EasyOCR can’t read it.</li>
+      <li>Tables with ruled lines keep their rows and columns, so you can paste them into Excel. Tables without lines are read one column at a time.</li>
+      <li><b>Pages</b> applies to the documents you read next, then empties itself.</li>
       <li>Add PDFs or images and press <b>Extract text</b>. Pages that already contain text are read directly.</li>
       <li>Check the words marked as low confidence, and any numbers and names.</li>
       <li>Download the result before you leave, because it isn’t saved.</li>
@@ -444,14 +458,14 @@
 </main>
 
 
-<script src="notify.js?v=20261227b"></script>
-<script src="vault.js?v=20261227b"></script>
-<script src="docx.js?v=20261227b"></script>
-<script src="download.js?v=20261227b"></script>
-<script src="lines.js?v=20261227b"></script>
-<script src="timeline.js?v=20261227b"></script>
-<script src="replay.js?v=20261227b"></script>
-<script src="app.js?v=20261227b"></script>
-<script src="ocr.js?v=20261227b"></script>
+<script src="notify.js?v=20261227f"></script>
+<script src="vault.js?v=20261227f"></script>
+<script src="docx.js?v=20261227f"></script>
+<script src="download.js?v=20261227f"></script>
+<script src="lines.js?v=20261227f"></script>
+<script src="timeline.js?v=20261227f"></script>
+<script src="replay.js?v=20261227f"></script>
+<script src="app.js?v=20261227f"></script>
+<script src="ocr.js?v=20261227f"></script>
 </body>
 </html>

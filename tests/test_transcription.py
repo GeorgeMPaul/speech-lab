@@ -196,3 +196,63 @@ def test_auto_listens_to_the_whole_recording_for_tamil(monkeypatch, tamil_at, on
         detect_language=lambda a: ("", 1.0, [("ta", 0.9), ("en", 0.1)] if a.any()
                                    else [("en", 0.9), ("ta", 0.1)])))
     assert transcription._only_english(audio) is only_english
+
+
+def test_a_held_sound_is_found_and_marked_in_its_word():
+    import long_sounds
+
+    t = np.arange(16000 * 3) / 16000
+    noise = np.random.default_rng(1).normal(0, 1, len(t))
+    # A tone with overtones, changing every 0.1 s, but steady from 1.0 to 1.6 s.
+    pitch = 120 + 40 * np.floor(t * 10) % 7
+    pitch[16000:25600] = 150
+    rich = sum(np.sin(2 * np.pi * np.cumsum(pitch) / 16000 * n) *
+               (np.where((t > 1) & (t < 1.6), 1, np.floor(t * 10 * n) % 3) / n) for n in range(1, 12))
+    audio = (0.05 * rich + 0.0005 * noise).astype(np.float32)
+    found = long_sounds.find(audio)
+    assert any(abs(a - 1) < 0.1 and abs(b - 1.6) < 0.1 for a, b, _ in found)
+    assert not long_sounds.find(audio[:100])
+
+    said = [(0.2, marks.Word(" we", 0.6)), (0.9, marks.Word(" soon", 1.7, 0.4)), (1.9, marks.Word(" go", 2.2))]
+    marked = long_sounds.mark(said, [(1.0, 1.6, False)])
+    assert [w for _, w in marked] == [" we", " soo::n", " go"] or marked[1][1] == " so::on"
+    assert marks.without(" ".join(w.strip() for _, w in marked)) == "we soon go"
+    assert transcription._doubtful(marked, 0.5) == [marked[1][1].strip()]
+
+
+def test_a_held_tamil_sound_is_marked_after_the_whole_letter():
+    import long_sounds
+
+    word = marks.Word("போறேன்", 1.4, 0.9, [(0.1, 1), (0.2, 2), (0.9, 4), (1.2, 6)])
+    assert long_sounds.mark([(0.1, word)], [(0.2, 0.8, False)])[0][1] == "போ::றேன்"
+    first = marks.Word("போறேன்", 1.4, 0.9, [(0.1, 1), (0.9, 2)])  # heard the ப, not yet its ோ
+    assert long_sounds.mark([(0.1, first)], [(0.1, 0.6, False)])[0][1] == "போ::றேன்"
+
+
+def test_long_lines_are_divided_at_the_longest_pause_and_keep_every_word():
+    words = [(float(i), marks.Word(f"w{i}", i + 0.9)) for i in range(20)]
+    words[9] = (9.0, marks.Word("w9", 9.2))
+    lines = list(transcription._short_lines([(0.0, 20.0, 1, words)]))
+    assert [w for *_, said in lines for w in said] == words
+    assert all(end - start <= transcription.LONG_LINE_S for start, end, *_ in lines)
+    assert any(said[-1][1] == "w9" and end == 9.2 for _, end, _, said in lines)
+    assert list(transcription._short_lines([(0, 30, None, [])])) == [(0, 30, None, [])]
+
+
+def test_speech_without_a_pause_is_cut_where_it_is_quietest(monkeypatch):
+    import faster_whisper.vad as vad
+
+    audio = np.random.default_rng(1).normal(0, 0.1, 50 * 16000).astype(np.float32)
+    audio[int(14.0 * 16000):int(14.1 * 16000)] = 0
+    monkeypatch.setattr(vad, "get_speech_timestamps", lambda *_: [{"start": 0, "end": len(audio)}])
+    pieces = indic_conformer.speech_chunks(audio, 0.2)
+    assert pieces[0][0] == 0 and pieces[-1][1] == len(audio)
+    assert all(a[1] == b[0] for a, b in zip(pieces, pieces[1:]))
+    assert all(b - a <= 20 * 16000 for a, b in pieces) and 14.0 <= pieces[0][1] / 16000 <= 14.1
+
+
+def test_a_word_that_whisper_gives_in_two_parts_stays_whole():
+    found = [SimpleNamespace(word=w, start=a, end=b, probability=p) for w, a, b, p in
+             [(" I", 0, 0.2, 0.9), (" DON", 0.3, 0.5, 0.9), ("'T", 0.5, 0.6, 0.4)]]
+    words = transcription._whole_words(found, str.lower)
+    assert [(at, str(w), w.end, w.sure) for at, w in words] == [(0, " i", 0.2, 0.9), (0.3, " don't", 0.6, 0.4)]

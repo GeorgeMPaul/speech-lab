@@ -85,6 +85,48 @@ def _save(path: Path, data: dict) -> None:
 
 def save_users(users: dict) -> None:
     _save(USERS_FILE, {"users": users})
+    back_up_users()
+
+
+# users.json also holds the only copy of everyone's locked data keys. Without it
+# nobody can open what they saved, not even with a recovery key.
+BACKUPS = DATA / "backups"
+KEEP_BACKUPS = 30  # one file for each day on which something changed or the app started
+_backup_problem = ""
+
+
+def back_up_users() -> None:
+    """The latest accounts of each day, here and in BACKUP_DIR if one is set. A
+    problem never stops the app: it is shown on the People page."""
+    global _backup_problem
+    _backup_problem = ""
+    try:
+        if not read_users():
+            return  # never put nothing in the place of a good copy
+        now = USERS_FILE.read_bytes()
+    except Exception:
+        _backup_problem = "The accounts file can't be read, so it wasn't backed up."
+        return
+    second = os.environ.get("BACKUP_DIR", "").strip().strip('"')
+    for folder in [BACKUPS] + ([Path(second)] if second else []):
+        try:
+            if folder == BACKUPS:
+                folder.mkdir(exist_ok=True)
+            tmp = folder / "users.json.tmp"
+            tmp.write_bytes(now)
+            os.replace(tmp, folder / f"users-{time.strftime('%Y-%m-%d')}.json")
+            for old in sorted(folder.glob("users-????-??-??.json"))[:-KEEP_BACKUPS]:
+                old.unlink()
+        except OSError:
+            _backup_problem = ("The accounts file could not be backed up to the second folder. "
+                               "Is the drive connected?" if folder != BACKUPS else
+                               "The accounts file could not be backed up. Is the disk full?")
+
+
+def backup_status() -> dict:
+    days = [p.stem[6:] for p in BACKUPS.glob("users-????-??-??.json")]
+    return {"last": max(days, default=""), "problem": _backup_problem,
+            "second": bool(os.environ.get("BACKUP_DIR", "").strip())}
 
 
 _store_lock = threading.RLock()  # one change to users.json / requests.json at a time
@@ -581,17 +623,41 @@ def start_request(username: str, password: str, address: str) -> dict:
             "qr": qr_rows(totp_uri(username, secret))}
 
 
+def _checked_draft(draft_id: str, code: str) -> dict:
+    """The waiting account whose authenticator gave this code. Call with _store_lock held."""
+    d = _drafts.get(draft_id)
+    if not d or time.time() - d["created"] > DRAFT_SECONDS or d["tries"] >= 20:
+        _drafts.pop(draft_id, None)
+        raise LoginError(410, "This took too long. Please start again.")
+    d["tries"] += 1
+    if matching_step(d["login"]["totp"], re.sub(r"\s", "", code)) is None:
+        raise LoginError(400, "That code did not match. Check that the phone's clock "
+                              "is set automatically, then try the next code.")
+    return d
+
+
+def anyone_can_sign_in() -> bool:
+    return any(rec.get("totp") for rec in read_users().values())
+
+
+def confirm_first(draft_id: str, code: str) -> None:
+    """The first account needs no approval, and approves the ones after it."""
+    with _store_lock:
+        d = _checked_draft(draft_id, code)
+        if anyone_can_sign_in():
+            raise LoginError(409, "There is an account already. Sign in, or ask for one.")
+        del _drafts[draft_id]
+        set_login(d["username"], d["login"])
+        users = read_users()
+        users[d["username"]]["admin"] = True
+        save_users(users)
+    _log("FIRST LOGIN", d["username"], d["address"])
+
+
 def confirm_request(draft_id: str, code: str) -> str:
     """Step 2: prove the authenticator works. Returns the approval code."""
     with _store_lock:
-        d = _drafts.get(draft_id)
-        if not d or time.time() - d["created"] > DRAFT_SECONDS or d["tries"] >= 20:
-            _drafts.pop(draft_id, None)
-            raise LoginError(410, "This took too long. Please start again.")
-        d["tries"] += 1
-        if matching_step(d["login"]["totp"], re.sub(r"\s", "", code)) is None:
-            raise LoginError(400, "That code did not match. Check that the phone's clock "
-                                  "is set automatically, then try the next code.")
+        d = _checked_draft(draft_id, code)
         waiting = load_requests()
         _check_room(d["address"], waiting)
         del _drafts[draft_id]

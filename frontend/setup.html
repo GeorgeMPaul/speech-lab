@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Set up · Speech Elf</title>
+<meta name="description" content="Set up Speech Elf on this computer.">
+<link rel="stylesheet" href="styles.css?v=20261227f">
+
+<!-- Applied before paint to avoid a flash of the wrong mode. -->
+<script src="theme.js?v=20261227f"></script>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="wordmark" href="/">Speech&nbsp;Elf</a>
+    <div class="masthead-controls">
+      <button class="theme-toggle" type="button" aria-label="Switch between light and dark mode" title="Switch between light and dark mode">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="login-wrap">
+  <form class="login-card hidden" id="step1" method="post" action="/setup.html">
+    <p class="step">Step 1 of 3</p>
+    <h2>Welcome to Speech Elf</h2>
+    <p>Everything stays on this computer. First, choose the name and password that you will
+       sign in with here.</p>
+    <label class="field">
+      <span class="field-label">Username</span>
+      <input type="text" id="username" autocomplete="username" autocapitalize="off"
+             autocorrect="off" maxlength="32" required>
+    </label>
+    <label class="field">
+      <span class="field-label">Password (at least 12 characters)</span>
+      <input type="password" id="password" autocomplete="new-password" minlength="12"
+             maxlength="128" required>
+    </label>
+    <label class="field">
+      <span class="field-label">Same password again</span>
+      <input type="password" id="again" autocomplete="new-password" maxlength="128" required>
+    </label>
+    <button type="submit" class="btn primary">Next</button>
+    <p class="login-error" role="alert"></p>
+  </form>
+
+  <form class="login-card hidden" id="step2" method="post" action="/setup.html">
+    <p class="step">Step 2 of 3</p>
+    <h2>Link your phone</h2>
+    <p>Install an authenticator app on your phone, such as Google Authenticator or Microsoft
+       Authenticator. In it, add an account and scan this.</p>
+    <canvas class="login-qr" id="qr"></canvas>
+    <p>Or type this key into the app:</p>
+    <p class="login-secret" id="key"></p>
+    <label class="field">
+      <span class="field-label">6-digit code the app shows</span>
+      <input type="text" id="code" inputmode="numeric" autocomplete="one-time-code"
+             pattern="[0-9 ]{6,7}" maxlength="7" title="6 digits" required>
+    </label>
+    <button type="submit" class="btn primary">Next</button>
+    <p class="login-error" role="alert"></p>
+  </form>
+
+  <form class="login-card hidden" id="step3" method="post" action="/setup.html">
+    <p class="step">Step 3 of 3</p>
+    <h2>Download the speech models</h2>
+    <p>These do the listening. They are downloaded once. After that, Speech Elf works
+       without the internet.</p>
+    <fieldset class="setup-sizes" id="sizes"></fieldset>
+    <button type="submit" class="btn primary" id="download">Download</button>
+    <div id="progress" class="hidden">
+      <progress id="bar" max="1" value="0" aria-label="Download"></progress>
+      <p id="now" role="status"></p>
+      <p>You can leave this page. Keep the Speech Elf window open and the computer awake.</p>
+    </div>
+    <p class="login-error" role="alert"></p>
+    <p class="login-links hidden" id="skip"><a href="/login.html">Go to sign in</a></p>
+  </form>
+
+  <div class="login-card hidden" id="ready">
+    <h2>Speech Elf is ready</h2>
+    <p>Sign in with your new name, password and the code from your phone. You will then see a
+       recovery key once. Write it down and keep it safe.</p>
+    <p>To protect the recordings on this computer, turn on <b id="disk">disk encryption</b> and
+       lock the screen when you leave.</p>
+    <a class="btn primary" href="/login.html">Sign in</a>
+  </div>
+
+  <div class="login-card hidden" id="closed">
+    <h2>Open this from the Speech Elf window</h2>
+    <p>Press <b>Open Speech Elf</b> in the small Speech Elf window. If you can't find it, start
+       Speech Elf again.</p>
+  </div>
+</main>
+
+<script src="setup.js?v=20261227f"></script>
+</body>
+</html>

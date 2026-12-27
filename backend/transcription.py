@@ -21,7 +21,6 @@ as the whole transcript, in place of what was said.
 import os
 import re
 import threading
-from pathlib import Path
 
 from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions
@@ -29,8 +28,10 @@ from faster_whisper.vad import VadOptions
 import indic_conformer
 import indic_conformer_ta
 import indic_transcribe_local
+import long_sounds
 import marks
 import media
+import places
 import speakers
 import tanglish
 
@@ -62,7 +63,7 @@ MODEL_ALIASES = {
 # Extra local models. These live in backend/models/ (never committed) and are
 # only ever read from disk: if the folder is missing the model is reported as
 # unavailable instead of being looked up online.
-MODELS_DIR = Path(__file__).resolve().parent / "models"
+MODELS_DIR = places.MODELS
 WHISPER_TAMIL_DIR = MODELS_DIR / "whisper-tamil-large-v2"
 WHISPER_TAMIL_PIECE_S = 10.0
 WHISPER_VERBATIM_DIR = MODELS_DIR / "whisper-verbatim-en"
@@ -86,14 +87,33 @@ VERBATIM_ENGLISH = ("whisper-verbatim",)
 PAUSE_S = float(os.environ.get("PAUSE_SECONDS", "0.5"))
 NEW_LINE_PAUSE_S = 1.0
 
+# Lines longer than this are divided where the speaker paused most.
+LONG_LINE_S = 8.0
+
+# A word is marked as doubtful when the model was less sure of it than this. On 40
+# clips of Tamil dialects that was one word in five, and 81% of those differed from
+# what a person had written. For slurred English it was also one in five, 56% wrong.
+DOUBT = {"indic-conformer-ta": 0.52}
+DOUBT_WHISPER = 0.84
+
 # To find the language, Auto listens to this many pieces of this length at most.
 LANGUAGE_PIECES = 6
 LANGUAGE_PIECE_S = 8.0
 
 
+def _whisper_source(size: str) -> str | None:
+    """Where this size of Whisper is: a folder, or else the name to look it up by, which
+    the installed version never does."""
+    folder = MODELS_DIR / f"whisper-{size}"
+    if (folder / "model.bin").is_file():
+        return str(folder)
+    return None if places.INSTALLED else MODEL_ALIASES[size]
+
+
 def model_status() -> list[dict]:
     """What the UI's model dropdown can offer on this machine."""
-    out = [{"id": m, "available": True, "reason": None} for m in MODEL_ALIASES]
+    out = [{"id": m, "available": bool(_whisper_source(m)),
+            "reason": None if _whisper_source(m) else "not downloaded"} for m in MODEL_ALIASES]
     for name, folder in CONVERTED.items():
         ready = (folder / "model.bin").is_file()
         out.append({"id": name, "available": ready,
@@ -169,8 +189,9 @@ def resolve_model(requested: str | None, language: str | None) -> str:
     """
     if requested and requested in MODEL_CHOICES:
         return requested
-    # auto: pick by language
-    return DEFAULT_MODEL_BY_LANG.get(language, DEFAULT_MODEL_BY_LANG[None])
+    # auto: pick by language, or the best one that is here
+    wanted = DEFAULT_MODEL_BY_LANG.get(language, DEFAULT_MODEL_BY_LANG[None])
+    return next((m for m in (wanted, "large", "medium", "small") if _whisper_source(m)), wanted)
 
 
 def get_model(size: str = "medium"):
@@ -189,7 +210,9 @@ def get_model(size: str = "medium"):
             raise RuntimeError(f"The model {size} is not downloaded.")
     else:
         size = size if size in MODEL_ALIASES else "medium"
-        source = MODEL_ALIASES[size]
+        source = _whisper_source(size)
+        if not source:
+            raise RuntimeError(f"Whisper {size} is not downloaded.")
     model = _models.get(size)
     if model is None:
         with _models_lock:
@@ -236,7 +259,8 @@ def transcribe_stream(
 
     Yields dicts:
         {"type": "meta", "language", "language_probability", "duration", "model"}
-        {"type": "segment", "start", "end", "text", "tanglish"}   (repeated)
+        {"type": "segment", "start", "end", "text", "tanglish", "doubt"}   (repeated)
+          doubt: the words in the text that the model was unsure of
         {"type": "done", "text", "tanglish"}                       (final)
     """
     audio_input = media.load_audio(path, parts)
@@ -326,7 +350,7 @@ def transcribe_stream(
     elif user_hotwords:
         kwargs["hotwords"] = user_hotwords
     kwargs["language"] = decode_language
-    if pauses or spoken:
+    if verbatim or spoken:
         kwargs["word_timestamps"] = True
 
     segments_iter, info = whisper.transcribe(audio_input, **kwargs)
@@ -348,11 +372,14 @@ def transcribe_stream(
         text = seg.text.strip()
         if not text:
             continue
-        words = [(w.start, w.word) for w in seg.words or []]
-        for start, end, who, said in _by_speaker(seg.start, seg.end, words, spoken):
-            line = (_mark_words(said, left) if said else "") or text
-            if size == "whisper-verbatim":  # it writes everything in capitals
-                line = re.sub(r"\bi\b", "I", line.lower())
+        # Verbatim Whisper writes everything in capitals.
+        small = (lambda t: re.sub(r"\bi\b", "I", t.lower())) if size == "whisper-verbatim" else str
+        words = _whole_words(seg.words or [], small)
+        if verbatim and words:
+            words = _mark_long_sounds(audio_input, seg.start, seg.end, words,
+                                      tanglish.has_tamil(text))
+        for start, end, who, said in _short_lines(_by_speaker(seg.start, seg.end, words, spoken)):
+            line = (_mark_words(said, left) if said else "") or small(text)
             line = speakers.label(who) + line
             parts.append(line)
             rom = tanglish.to_tanglish(line) if tanglish.has_tamil(line) else ""
@@ -364,6 +391,7 @@ def transcribe_stream(
                 "end": round(end, 2),
                 "text": line,
                 "tanglish": rom,
+                "doubt": _doubtful(said, DOUBT_WHISPER),
             }
 
     between = "\n" if spoken else " "
@@ -469,6 +497,51 @@ def _by_speaker(start: float, end: float, words: list, spoken: list):
     yield start, end, who, said
 
 
+def _whole_words(found, spell) -> list[tuple[float, marks.Word]]:
+    """Whisper's words as (seconds, marks.Word). It gives "don't" as " don" and "'t"."""
+    words = []
+    for w in found:
+        text, start, sure = w.word, w.start, w.probability
+        if words and text[:1].strip():
+            start, before = words.pop()
+            text, sure = before + text, min(before.sure, sure)
+        words.append((start, marks.Word(text, w.end, sure)))
+    return [(at, marks.Word(spell(w), w.end, w.sure)) for at, w in words]
+
+
+def _short_lines(lines):
+    """The same (start, end, speaker, words), with long lines divided between words:
+    where the speaker paused longest, or after a sentence."""
+    for start, end, who, words in lines:
+        best = None
+        if end - start > LONG_LINE_S:
+            for i in range(1, len(words)):
+                before, (at, _) = words[i - 1], words[i]
+                ended = min(at, getattr(before[1], "end", at))
+                if min(ended - start, end - at) < 2.5:
+                    continue
+                gap = at - ended + (0.5 if before[1].rstrip()[-1:] in ".?!" else 0)
+                if best is None or gap > best[0]:
+                    best = gap, i, ended, at
+        if best is None:
+            yield start, end, who, words
+            continue
+        _, i, ended, at = best
+        yield from _short_lines([(start, ended, who, words[:i]), (at, end, who, words[i:])])
+
+
+def _mark_long_sounds(audio, start: float, end: float, words: list, tamil: bool) -> list:
+    """The words of this stretch, with :: in those where a sound was held."""
+    sounds = long_sounds.find(audio[int(start * 16000):int(end * 16000)],
+                              long_sounds.LEAST_TAMIL_S if tamil else long_sounds.LEAST_S)
+    return long_sounds.mark(words, [(start + a, start + b, hiss) for a, b, hiss in sounds])
+
+
+def _doubtful(words: list, least: float) -> list[str]:
+    return [w.strip() for _, w in words
+            if getattr(w, "sure", None) is not None and w.sure < least and w.strip()]
+
+
 def _marked_pieces(audio, chunks, pauses, transcribe, spoken=()):
     """Pieces for _piece_events from a model that gives no word times: each chunk
     is cut in the middle of its pauses, and where the speaker changes, so no sound
@@ -496,13 +569,20 @@ def _marked_pieces(audio, chunks, pauses, transcribe, spoken=()):
 def _conformer_ta_stream(audio, model, parts, verbatim, spoken=()):
     """Small Tamil IndicConformer version of transcribe_stream. It gives the time
     of each word, so pauses go where they were and long ones start a new line."""
-    def pieces():
-        chunks = [(start, end, [(start / 16000 + at, word)
-                                for at, word in model.words(audio[start:end])])
+    def heard_in(start, end):
+        words = model.words(audio[start:end])
+        if verbatim:
+            words = _mark_long_sounds(audio[start:end], 0, (end - start) / 16000, words, True)
+        return [(start / 16000 + at, marks.later(word, start / 16000)) for at, word in words]
+
+    def lines():
+        """(start, end, speaker, words) in seconds, with the pauses among the words."""
+        chunks = [(start, end, heard_in(start, end))
                   for start, end in indic_conformer.speech_chunks(audio, VAD_THRESHOLD)]
         heard = [w for _, _, words in chunks for w in words]
         left = find_pauses(audio, parts, heard) if verbatim else []
         for start, end, words in chunks:
+            start, end = start / 16000, end / 16000
             line, who = [], speakers.at(words[0][0], spoken) if words else None
             for at, word in words:
                 now, before = speakers.at(at, spoken), []
@@ -511,14 +591,20 @@ def _conformer_ta_stream(audio, model, parts, verbatim, spoken=()):
                 stop, go = (before[0][0], before[-1][1]) if before else (at, at)
                 long = any(b - a >= NEW_LINE_PAUSE_S for a, b in before)
                 if line and (long or now != who):
-                    yield start, max(start, int(stop * 16000)), speakers.label(who) + " ".join(line)
+                    yield start, max(start, stop), who, line
                     line = []
                 if not line and (before or now != who):
-                    start = max(start, int(go * 16000))
-                line += [*(marks.pause(b - a) for a, b in before), word]
+                    start = max(start, go)
+                line += [*((b, marks.pause(b - a)) for a, b in before), (at, word)]
                 who = now
             if line:
-                yield start, end, speakers.label(who) + " ".join(line)
+                yield start, end, who, line
+
+    def pieces():
+        for start, end, who, words in _short_lines(lines()):
+            yield (int(start * 16000), int(end * 16000),
+                   speakers.label(who) + " ".join(w for _, w in words),
+                   _doubtful(words, DOUBT["indic-conformer-ta"]))
 
     yield from _piece_events("indic-conformer-ta", "ta", 1.0, audio, pieces(), spoken)
 
@@ -570,7 +656,8 @@ def _indic_transcribe_stream(audio, model, language: str | None, pauses=(), spok
 
 
 def _piece_events(name, language, prob, audio, pieces, spoken=(), rate=16000):
-    """Turn (start sample, end sample, text) pieces into the stream's events."""
+    """Turn (start sample, end sample, text) pieces into the stream's events. A fourth
+    part, where there is one, lists the words the model was unsure of."""
     yield {
         "type": "meta",
         "language": language,
@@ -579,7 +666,7 @@ def _piece_events(name, language, prob, audio, pieces, spoken=(), rate=16000):
         "model": name,
     }
     parts, rom_parts = [], []
-    for start, end, text in pieces:
+    for start, end, text, *doubt in pieces:
         if not text:
             continue
         rom = tanglish.to_tanglish(text) if tanglish.has_tamil(text) else ""
@@ -592,6 +679,7 @@ def _piece_events(name, language, prob, audio, pieces, spoken=(), rate=16000):
             "end": round(end / rate, 2),
             "text": text,
             "tanglish": rom,
+            "doubt": doubt[0] if doubt else [],
         }
     between = "\n" if spoken else " "  # a speaker's label starts a line
     yield {"type": "done", "text": between.join(parts), "tanglish": between.join(rom_parts)}

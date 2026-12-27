@@ -12,7 +12,8 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    down, skip back). **Pick the model**: Whisper small, medium
    or large-v3, or one of five [other local models](#tamil-indic-and-verbatim-models).
    **Verbatim** style, the default, aims to keep informal Tamil, repeats and fillers, and
-   shows pauses with their length, such as `(2.4)`. **Plain** leaves pauses out.
+   shows pauses with their length, such as `(2.4)`, and clear held sounds, such as `s::o`.
+   Words the model was unsure of are underlined. **Plain** leaves pauses out.
    For recordings with two or three people, **Speakers** labels each line `S1`, `S2` or
    `S3`, and a name typed once changes them all.
    Auto uses the Whisper model set in `config.env` only for English in Plain style.
@@ -36,7 +37,9 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    (more detailed morpheme analysis — needs [Foma](https://fomafst.github.io/)'s
    `flookup` on PATH, or set `THAMIZHI_FLOOKUP`; the FST models download
    automatically on first use). Language models download once on first
-   analysis, then everything runs offline.
+   analysis, then everything runs offline. Each speaker is summarised separately, and
+   fillers, immediate repeats and broken-off words can be left out, as in SALT. Tamil tense
+   is read from the verb endings (`backend/tamil_verbs.py`), written and spoken.
 4. **Text extraction** (OCR) — pull the text out of uploaded documents, whether they're *digital*
    PDFs (with a real text layer) or *scanned* pages and photos. Every page is
    classified: digital pages are read straight from the embedded text layer
@@ -72,6 +75,33 @@ the app from another device. Nothing on the pages loads
 from the internet either.
 
 ---
+
+## Easy install (Windows and Mac)
+
+For using Speech Elf on your own computer, without any technical steps. The files are on
+the [releases page](https://github.com/GeorgeMPaul/speech-lab/releases/latest).
+
+| | Windows | Mac |
+|---|---|---|
+| Needs | Windows 10 or 11, 64-bit | Apple chip (M1 or later), macOS 15 or later |
+| File | `Speech-Elf-Setup.exe` | `Speech-Elf.dmg` |
+| Install | Open it. No administrator password is needed. | Open it and drag Speech Elf onto Applications. |
+| The first time | If Windows says it protected your PC: **More info**, then **Run anyway**. | If macOS refuses: **System Settings > Privacy & Security > Open Anyway**. |
+
+Both warnings appear because the files carry no paid certificate. Only continue with a file
+from the releases page above.
+
+Then start Speech Elf. A small window opens, and the browser asks for a name, a password and
+an authenticator app, and downloads the speech models once (1.8 to 4.4 GB). After that it
+works without the internet. Keep the small window open while you use it.
+
+Only this computer can open it. Accounts and models are kept in `%LOCALAPPDATA%\Speech Elf`
+or `~/Library/Application Support/Speech Elf`; a new version keeps them. On Windows the
+uninstaller asks whether to delete them. On a Mac, delete that folder yourself. EasyOCR and
+the models that need a Hugging Face login are not included.
+
+`installer/build.py` makes these files, and `.github/workflows/installers.yml` builds them
+and tries them out on a Windows and a Mac computer.
 
 ## Quick start (Windows)
 
@@ -139,7 +169,8 @@ you can also just open it and read the notice.
 - Adding a language later: drop its `.traineddata` file into the `tessdata`
   folder (get them from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best)).
 
-**EasyOCR** (better on phone photos, curved or low-contrast text)
+**EasyOCR** (a second opinion on curved or low-contrast text; it can't read Tamil, so
+those pages go to Tesseract)
 
 - `pip install easyocr` — no system install. It reuses the PyTorch that Stanza
   already pulls in, and downloads a detector + recogniser model the first time
@@ -154,7 +185,7 @@ more slowly.
 | Preset | Use it for |
 |---|---|
 | **Clean scan** | Flatbed scans of printed pages. Tesseract, 300 DPI, deskew + binarize. |
-| **Photo / phone camera** | Photographed pages — uneven light, slight angle. EasyOCR, denoise, extra contrast. |
+| **Photo / phone camera** | Photographed pages — uneven light, slight angle. Tesseract, denoise, extra contrast. |
 | **Dense text** | Small print, journals, multi-column reports. 400 DPI, automatic layout analysis. |
 | **Faint / handwriting-ish** | Pale photocopies, forms, block handwriting. Slowest, most aggressive cleanup. |
 
@@ -164,6 +195,11 @@ OCR layer already baked in), or used exclusively (`Text layer only` — instant,
 never runs OCR). Under **Advanced**, `PSM` controls how the page is segmented
 (6 = one uniform block, 11 = sparse/scattered text), and **Min confidence**
 drops words the engine isn't sure about.
+
+Every scanned page is first turned upright, evened out where light falls unevenly, and
+freed of table lines. Ruled tables come out with a tab between columns. If a page is
+plainly in a language you didn't pick, that language is added and the result says so.
+Multi-page TIFFs are read in full.
 
 ## Configuration — `config.env`
 
@@ -284,6 +320,11 @@ then create their account in the app.
   Without it they are lost. Saved copies don't move between browsers.
 - This means no routine access for whoever runs the computer, not that access is
   impossible: a file has to be readable here while it is being transcribed.
+- **Backups:** `users.json` also holds everyone's locked keys, so losing it would make every
+  saved transcript unreadable. The app keeps a copy for each day it changes, the last 30, in
+  `backups` beside it. Set `BACKUP_DIR` in `config.env` for a second copy on another drive.
+  To restore: stop the app, copy the newest good one over `users.json`, and start it again.
+  Protect these copies like a password. A person you remove stays in older copies.
 - `logs/login.log` records sign-ins, failures and blocks with time and address.
 
 ---
@@ -301,8 +342,7 @@ From then on `run.bat` starts Speech Elf as the Windows user `SpeechElf`, which 
 your private files, change the program or connect out. Use every model once before
 this, and run it again after you add a model or move the folder. Closing the `run.bat`
 window then doesn't stop Speech Elf: press a key in that window, or run
-`schtasks /end /tn "Speech Elf"`. For Tamil pages in Text extraction, use Tesseract unless EasyOCR's
-Tamil model was downloaded before. `-Undo` at the end of the command reverses it. Files outside your own user folder
+`schtasks /end /tn "Speech Elf"`. `-Undo` at the end of the command reverses it. Files outside your own user folder
 that every user of the computer may read, on a second drive for example, stay readable.
 
 **Before `go-public.bat`:** have someone independent test the app, make sure your ethics
@@ -423,6 +463,8 @@ speech-lab/
 │   ├── media.py           # opens recordings safely
 │   ├── pdf.py             # transcripts as PDF (fonts/: Noto, SIL Open Font License)
 │   ├── check_updates.py   # security updates for the packages
+│   ├── first_start.py     # first account and model download of the installed version
+│   ├── places.py          # where the models are kept
 │   ├── website.py         # collects accounts asked for on a public website (optional)
 │   ├── marks.py           # pause and long-sound marks, kept out of word counts
 │   ├── speakers.py        # tells up to three speakers apart
@@ -436,6 +478,7 @@ speech-lab/
 ├── frontend/
 │   ├── index.html         # the four tools, no build step
 │   ├── login.html         # sign-in page
+│   ├── setup.html, setup.js  # first start of the installed version
 │   ├── account.html       # ask for an account or a reset
 │   ├── people.html        # approve requests
 │   ├── theme.js           # dark or light, and the button that switches
@@ -455,6 +498,7 @@ speech-lab/
 ├── run-offline.bat        # the same, without contacting the internet
 ├── go-public.bat          # opens the sign-in page to the internet (off by default)
 ├── go-private.bat         # closes it again
+├── installer/             # makes the Windows and Mac installers (see Easy install)
 ├── windows/isolate.ps1    # runs the app under its own Windows account
 └── tests/                 # attacks on the app, with made-up people
 ```

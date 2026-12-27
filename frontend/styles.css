@@ -590,6 +590,13 @@ textarea {
 .segment textarea:hover { border-color: var(--line); }
 .segment textarea:focus { background: var(--card); }
 .segment .seg-text { font-size: 1.02rem; }
+.seg-shaded { display: grid; }
+.seg-shaded > * { grid-area: 1 / 1; }
+.seg-doubt { font-family: var(--font-ui); padding: 4px 8px; border: 1px solid transparent; font-size: 1.02rem; line-height: 1.5; color: transparent; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
+.seg-doubt mark { color: transparent; background: none; text-decoration: underline wavy var(--amber); text-underline-offset: 4px; }
+.seg-shaded textarea { position: relative; }
+.segment .seg-shaded textarea:focus { background: none; }
+.doubt-note { margin: 0 0 6px; color: var(--muted); font-size: 0.85rem; }
 .segment .seg-rom { padding-top: 0; color: var(--muted); font-size: 0.9rem; }
 
 /* Clickable timestamp → seeks the player. */
@@ -790,6 +797,7 @@ input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem
 }
 
 .utt-card {
+  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);
@@ -1468,3 +1476,11 @@ table.word-table .w-text { font-weight: 600; word-break: break-word; }
 .login-card .people-row .btn.primary { width: auto; margin: 0; }
 .last-sign-in { width: 100%; max-width: var(--wide); margin: 20px auto 0; padding: 0 24px; }
 #users li { margin-bottom: 8px; }
+
+/* ---------- First start of the installed version ---------- */
+.setup-sizes { border: 0; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
+.setup-sizes label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.setup-sizes label:has(input:checked) { border-color: var(--teal); background: var(--teal-soft); }
+.login-card .setup-sizes input { flex: none; width: auto; accent-color: var(--teal); margin-top: 4px; }
+#bar { width: 100%; height: 14px; accent-color: var(--teal); }
+a.btn { display: inline-block; text-decoration: none; text-align: center; }

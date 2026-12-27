@@ -94,7 +94,7 @@ async function checkWho() {
     showPeople(who);
   } catch { return; }
   if (!now) showSignedOut();
-  else if (now !== me) window.location.reload();
+  else if (now !== me) { leaving = true; window.location.reload(); }
   else if ($("signed-out")) { $("signed-out").remove(); lastUse = Date.now(); }
 }
 window.addEventListener("focus", checkWho);
@@ -130,6 +130,11 @@ setInterval(() => {
 const logoutBtn = $("logout-btn");
 if (logoutBtn) {
   logoutBtn.addEventListener("click", async () => {
+    await flushAll();
+    const loss = wouldLose();
+    if (loss && !await ask(`${loss} It will be lost if you sign out.`,
+      { title: "Sign out anyway?", yes: "Sign out", danger: true })) return;
+    leaving = true;
     try { await Vault.lock(); } catch {}
     try { await fetch(API + "/api/logout", { method: "POST" }); } catch {}
     window.location.replace("/login.html");
@@ -242,14 +247,40 @@ const VIDEO_RE = /\.(mp4|webm|mov|mkv|avi|m4v|3gp|wmv|mpeg|mpg|flv|ts)$/i;
    Transcripts (and the original audio/video, so playback survives too) are
    saved in this browser only, encrypted for the person signed in: vault.js. */
 
-const _mediaSaved = new Set();
+/* A number no other tab uses: the time, then a random part. Later is always larger. */
+let lastId = 0;
+function newId() {
+  return (lastId = Math.max(lastId + 1, Date.now() * 4096 + Math.floor(Math.random() * 4096)));
+}
 
-async function dbPut(record) {
-  if (!vaultKey) return;
+/* job.rev: which saved copy this job has, see Vault.put. job.unsaved: its latest
+   version is only on this page. */
+async function saveNow(job) {
+  if (!vaultKey || !jobs.includes(job)) return;
   try {
-    await Vault.put(me, vaultKey, record, !_mediaSaved.has(record.id));
-    _mediaSaved.add(record.id);
-  } catch { /* storage unavailable (e.g. private mode) — fail silently */ }
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    let saved = await Vault.put(me, vaultKey, jobToRecord(job), job.rev);
+    if (saved.other) {
+      // Another tab saved this transcript since. Its version stays, and so does this one.
+      if (saved.other === "changed") {
+        job.id = newId();
+        job.els.card.dataset.id = job.id;
+        notify("Both versions are kept. After a refresh you will see the two of them, one below the other.",
+          { kind: "warn", title: `${job.name || "A transcript"} was also changed in another tab` });
+      }
+      job.rev = null;
+      saved = await Vault.put(me, vaultKey, jobToRecord(job), null);
+      if (saved.other) throw new Error("not saved");
+    }
+    job.rev = saved.rev;
+    if (!job._saveTimer) job.unsaved = false;
+    if (!jobs.includes(job)) await dbDelete(job.id); // removed while it was being saved
+  } catch (err) {
+    const full = err && err.name === "QuotaExceededError";
+    notify((full ? "This browser has no room left. Remove recordings you no longer need, or download this one now. "
+      : "Download it now. ") + "It will be gone when you close or refresh this page.",
+      { kind: "error", title: `${job.name || "A transcript"} could not be saved` });
+  }
 }
 
 async function dbDelete(id) {
@@ -281,13 +312,39 @@ function jobToRecord(job) {
   };
 }
 
-const _saveTimers = {};
 function saveJob(job) {
   // Only persist successful transcripts; debounce so edits don't thrash.
   if (job.status !== "done") return;
-  clearTimeout(_saveTimers[job.id]);
-  _saveTimers[job.id] = setTimeout(() => dbPut(jobToRecord(job)), 350);
+  job.unsaved = true;
+  clearTimeout(job._saveTimer);
+  job._saveTimer = setTimeout(() => flushJob(job), 350);
 }
+
+/* Save what is waiting, one version after the other. */
+function flushJob(job) {
+  if (job._saveTimer) {
+    clearTimeout(job._saveTimer);
+    job._saveTimer = null;
+    job._saved = (job._saved || Promise.resolve()).then(() => saveNow(job));
+  }
+  return job._saved;
+}
+const flushAll = () => Promise.all(jobs.map(flushJob));
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushAll(); });
+window.addEventListener("pagehide", flushAll);
+
+/* What would be lost by leaving now, in words, or "". ocr.js adds its own check. */
+const lossChecks = [() => running ? "A recording is still being transcribed."
+  : jobs.some((j) => j.unsaved) ? "A transcript isn't saved in this browser."
+  : jobs.some((j) => j.status === "queued" && j.pieces) ? "A recording you cut isn't transcribed yet." : ""];
+const wouldLose = () => lossChecks.map((check) => check()).find(Boolean) || "";
+let leaving = false; // already asked, or someone else has signed in
+window.addEventListener("beforeunload", (e) => {
+  if (leaving || !wouldLose()) return;
+  flushAll();
+  e.preventDefault();
+  e.returnValue = ""; // some browsers still need this
+});
 
 /* ---------------- Media (playback) ---------------- */
 
@@ -322,7 +379,6 @@ const jobsBox = $("jobs");
 
 let jobs = [];        // { id, file, baseName, status, text, segments, els }
 let running = false;
-let nextId = 1;
 
 /* ---- file selection ---- */
 
@@ -330,11 +386,11 @@ function addFiles(fileList) {
   const files = Array.from(fileList || []);
   for (const file of files) {
     const job = {
-      id: nextId++,
+      id: newId(),
       file,
       name: file.name,
       mime: file.type || "",
-      baseName: file.name.replace(/\.[^.]+$/, "") || `transcript-${nextId}`,
+      baseName: file.name.replace(/\.[^.]+$/, "") || "transcript",
       status: "queued",
       text: "",
       tanglish: "",
@@ -441,10 +497,13 @@ function renderJobCard(job) {
   const people = document.createElement("div");
   people.className = "job-people";
   people.hidden = true;
-  card.append(people, ta, romLabel, romTa, segBox);
+  const doubtNote = document.createElement("p");
+  doubtNote.className = "doubt-note";
+  doubtNote.hidden = true;
+  card.append(people, doubtNote, ta, romLabel, romTa, segBox);
   jobsBox.appendChild(card);
 
-  job.els = { card, status, people, ta, romLabel, romTa, segBox, media, player, viewBtn };
+  job.els = { card, status, people, ta, romLabel, romTa, segBox, media, player, viewBtn, doubtNote };
 
   // Restore saved content (when re-rendered from storage after a refresh).
   if (job.text) ta.value = job.text;
@@ -459,7 +518,9 @@ function renderJobCard(job) {
   }
   if (player) player.connect();
 
-  copyBtn.addEventListener("click", () => copyText(copyBtn, jobText(job)));
+  // The transcript alone: the downloads also have the Tanglish.
+  copyBtn.addEventListener("click", () => copyText(copyBtn, job.els.ta.value));
+  copyBtn.title = "Copy the transcript, without the Tanglish";
   delBtn.addEventListener("click", () => removeJob(job));
 }
 
@@ -468,7 +529,7 @@ function removeJob(job) {
   if (running && job.status === "running") return;
   if (job.els.media) job.els.media.pause();
   if (job._url) { URL.revokeObjectURL(job._url); job._url = null; }
-  clearTimeout(_saveTimers[job.id]);
+  clearTimeout(job._saveTimer);
   dbDelete(job.id);
   jobs = jobs.filter((j) => j.id !== job.id);
   if (job.els && job.els.card) job.els.card.remove();
@@ -555,6 +616,7 @@ async function processQueue(only) {
     job.previous = null;
     job.els.player.fresh();
     saveJob(job); // persist the finished transcript (+ audio) for refresh
+    await flushJob(job); // so that "ready" is only said once it is
     done = jobs.filter((j) => j.status === "done").length;
     updateControls();
   }
@@ -652,6 +714,7 @@ async function transcribeJob(job) {
           parts.push(evt.text);
           job.segments.push({
             start: evt.start, end: evt.end, text: evt.text, tanglish: evt.tanglish || "",
+            doubt: evt.doubt || [],
           });
           lastEnd = evt.end;
           ta.value = parts.join(" ");
@@ -743,7 +806,7 @@ async function restoreJobs() {
     logoutBtn.classList.remove("hidden");
     logoutBtn.title = "Sign out " + me;
   }
-  let records = [], locked = 0, lastId = 0;
+  let records = [], locked = 0;
   try {
     vaultKey = await Vault.keyFor(me);
     if (!vaultKey) {
@@ -751,8 +814,7 @@ async function restoreJobs() {
         { kind: "warn", title: "New transcripts won't be saved" });
       return;
     }
-    ({ records, locked, lastId } = await Vault.all(me, vaultKey));
-    nextId = Math.max(nextId, lastId + 1); // before the page can add anything
+    ({ records, locked } = await Vault.all(me, vaultKey));
     const old = await Vault.oldCount();
     if (old && await ask(
       "They were saved before each person had their own login. If they are yours, they will be " +
@@ -760,12 +822,10 @@ async function restoreJobs() {
       { title: `Are the ${old > 1 ? old + " older recordings" : "older recording"} in this browser yours?`,
         yes: old > 1 ? "They are mine" : "It is mine", no: "Not mine, or not sure" }
     )) {
-      await Vault.claimOld(me, vaultKey, Math.max(lastId + 1, nextId));
-      ({ records, locked, lastId } = await Vault.all(me, vaultKey));
+      await Vault.claimOld(me, vaultKey, newId);
+      ({ records, locked } = await Vault.all(me, vaultKey));
     }
   } catch { return; }
-  nextId = Math.max(nextId, lastId + 1);
-  for (const r of records) _mediaSaved.add(r.id);
   if (locked) {
     notify(`${locked > 1 ? "They were" : "It was"} locked with an earlier key.`,
       { kind: "warn", title: `${locked} saved transcript${locked > 1 ? "s" : ""} can't be opened` });
@@ -775,6 +835,7 @@ async function restoreJobs() {
   for (const r of records) {
     const job = {
       id: r.id,
+      rev: r.rev,
       blob: r.blob || null,
       name: r.name,
       mime: r.mime || "",
@@ -793,7 +854,6 @@ async function restoreJobs() {
       els: {},
     };
     jobs.push(job);
-    if (job.id >= nextId) nextId = job.id + 1;
     renderJobCard(job);
   }
   if (!locked) {
@@ -982,6 +1042,7 @@ $("btn-morph").addEventListener("click", async () => {
         text,
         language: $("morph-language").value,
         tamil_engine: $("morph-engine").value,
+        leave_out: $("morph-leave-out").checked,
       }),
     });
     const data = await readJson(res);
@@ -1000,31 +1061,55 @@ const ENGINE_NAMES = {
   spacy: "spaCy", stanza: "Stanza", thamizhi: "ThamizhiMorph",
 };
 
-function renderMorphology(data) {
-  $("morph-meta").textContent =
-    `${LANG_NAMES[data.language] || data.language} · ${ENGINE_NAMES[data.engine] || data.engine}`;
-
-  /* --- summary cards --- */
-  const s = data.summary;
-  const box = $("morph-summary");
-  box.innerHTML = "";
-  const items = [
+/* What is reported for one speaker, as [name, value]. */
+function measures(s) {
+  const tenses = TENSE_ORDER.filter((t) => s.tense_distribution[t])
+    .map((t) => `${t} ${s.tense_distribution[t]}`).join(" · ");
+  return [
     ["Utterances", s.utterance_count],
     ["Total words", s.total_words],
     ["Nouns", s.total_nouns],
     ["Verbs", s.total_verbs],
     ["Noun : verb", s.noun_verb_ratio ?? "—"],
     ["MLU (words)", s.mlu_words],
+    ...(morphData.language === "en" ? [["MLU (morphemes)", s.mlu_morphemes ?? "—"]] : []),
+    ["Type–token ratio", s.type_token_ratio],
+    ["Verb tenses", tenses || "—"],
+    ["Left out", s.left_out],
   ];
-  if (s.mlu_morphemes != null) items.push(["MLU (morphemes)", s.mlu_morphemes]);
-  items.push(["Type–token ratio", s.type_token_ratio]);
-  const tenses = TENSE_ORDER
-    .filter((t) => s.tense_distribution[t])
-    .map((t) => `${t} ${s.tense_distribution[t]}`)
-    .join(" · ");
-  items.push(["Verb tenses", tenses || "—"]);
+}
 
-  for (const [label, value] of items) {
+function renderMorphology(data) {
+  $("morph-meta").textContent =
+    `${LANG_NAMES[data.language] || data.language} · ${ENGINE_NAMES[data.engine] || data.engine}`;
+
+  $("morph-notes").replaceChildren(...data.notes.map((text) => {
+    const p = document.createElement("p");
+    p.className = "notice";
+    p.textContent = text;
+    return p;
+  }));
+
+  /* --- summary: a column for each speaker, or cards if there is only one --- */
+  const box = $("morph-summary"), several = data.speakers.length > 0;
+  $("morph-speakers").parentElement.classList.toggle("hidden", !several);
+  box.classList.toggle("hidden", several);
+  if (several) {
+    const columns = data.speakers.map((p) => measures(p.summary));
+    const head = document.createElement("tr"), rows = [head];
+    const cell = (tr, tag, text) => { const c = document.createElement(tag); c.textContent = text; tr.append(c); };
+    cell(head, "th", "");
+    for (const p of data.speakers) cell(head, "th", p.speaker || "No label");
+    columns[0].forEach(([label], n) => {
+      const tr = document.createElement("tr");
+      cell(tr, "th", label);
+      for (const column of columns) cell(tr, "td", column[n][1]);
+      rows.push(tr);
+    });
+    $("morph-speakers").replaceChildren(...rows);
+  }
+  box.innerHTML = "";
+  for (const [label, value] of measures(data.summary)) {
     const card = document.createElement("div");
     card.className = "stat-card";
     const v = document.createElement("div");
@@ -1060,7 +1145,9 @@ function renderMorphology(data) {
       `<span class="chip chip-noun">nouns ${u.noun_count}</span>` +
       `<span class="chip chip-verb">verbs ${u.verb_count}</span>` +
       `<span class="chip">words ${u.word_count}</span>` +
-      (tenseStr ? `<span class="chip chip-tense">${tenseStr}</span>` : "");
+      (tenseStr ? `<span class="chip chip-tense">${tenseStr}</span>` : "") +
+      (u.left_out.length ? `<span class="chip" title="Fillers, repeats and broken-off words">left out: ` +
+        `${u.left_out.map((w) => escapeHtml(w.word)).join(", ")}</span>` : "");
     head.append(title, counts);
 
     const table = document.createElement("table");
@@ -1100,25 +1187,17 @@ function escapeHtml(s) {
 }
 
 function morphReport(data) {
-  const s = data.summary;
   const lines = [];
   lines.push("MORPHOLOGICAL ANALYSIS (Speech Elf)");
   lines.push(`Language: ${LANG_NAMES[data.language] || data.language}` +
              ` · Engine: ${ENGINE_NAMES[data.engine] || data.engine}`);
   lines.push("");
-  lines.push("SUMMARY");
-  lines.push(`  Utterances:        ${s.utterance_count}`);
-  lines.push(`  Total words:       ${s.total_words}`);
-  lines.push(`  Nouns:             ${s.total_nouns}`);
-  lines.push(`  Verbs:             ${s.total_verbs}`);
-  lines.push(`  Noun:verb ratio:   ${s.noun_verb_ratio ?? "—"}`);
-  lines.push(`  MLU (words):       ${s.mlu_words}`);
-  if (s.mlu_morphemes != null) lines.push(`  MLU (morphemes):   ${s.mlu_morphemes}`);
-  lines.push(`  Type–token ratio:  ${s.type_token_ratio}`);
-  const td = TENSE_ORDER.filter((t) => s.tense_distribution[t])
-    .map((t) => `${t} ${s.tense_distribution[t]}`).join(", ");
-  lines.push(`  Verb tenses:       ${td || "—"}`);
-  lines.push("");
+  for (const { speaker, summary } of data.speakers.length ? data.speakers : [{ summary: data.summary }]) {
+    lines.push(data.speakers.length ? `SUMMARY: ${speaker || "No label"}` : "SUMMARY");
+    for (const [label, value] of measures(summary)) lines.push(`  ${(label + ":").padEnd(19)}${value}`);
+    lines.push("");
+  }
+  if (data.notes.length) lines.push("CHECK", ...data.notes.map((n) => `  ${n}`), "");
   lines.push("UTTERANCES");
   data.utterances.forEach((u, i) => {
     lines.push(`${i + 1}. ${u.speaker ? u.speaker + ": " : ""}${u.text}`);
@@ -1126,7 +1205,8 @@ function morphReport(data) {
       (Object.keys(u.tenses).length
         ? " · tenses: " + TENSE_ORDER.filter((t) => u.tenses[t])
             .map((t) => `${t} ×${u.tenses[t]}`).join(", ")
-        : ""));
+        : "") +
+      (u.left_out.length ? ` · left out: ${u.left_out.map((w) => w.word).join(", ")}` : ""));
     for (const w of u.words) {
       lines.push(`     ${w.word} — ${w.lemma || ""} · ${w.pos}` +
         (w.tense ? ` · ${w.tense}` : "") +

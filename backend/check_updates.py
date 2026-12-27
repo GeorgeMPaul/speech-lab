@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,8 +29,17 @@ NOT_USED_HERE = {
 
 def ask(package: tuple[str, str]) -> list[str]:
     name, version = package
-    with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=20) as r:
-        found = json.load(r).get("vulnerabilities") or []
+    for attempt in range(4):  # one lost connection among a hundred is common
+        try:
+            with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=20) as r:
+                found = json.load(r).get("vulnerabilities") or []
+            break
+        except urllib.error.HTTPError:
+            raise
+        except (OSError, ValueError):
+            if attempt == 3:
+                raise
+            time.sleep(2 ** attempt)
     return [v["id"] for v in found if v.get("fixed_in") and not v.get("withdrawn")
             and not NOT_USED_HERE.keys() & {v["id"], *(v.get("aliases") or [])}]
 
