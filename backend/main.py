@@ -552,6 +552,7 @@ class MorphologyRequest(BaseModel):
     text: str
     language: str = "auto"        # "auto" | "en" | "ta"
     tamil_engine: str = "stanza"  # "stanza" | "thamizhi"
+    leave_out: bool = True        # fillers, repeats and broken-off words
 
 
 @app.get("/api/health")
@@ -632,7 +633,7 @@ def analyze_morphology(req: MorphologyRequest):
     if req.tamil_engine not in ("stanza", "thamizhi"):
         raise HTTPException(400, "tamil_engine must be 'stanza' or 'thamizhi'.")
     try:
-        return morphology.analyze(text, req.language, req.tamil_engine)
+        return morphology.analyze(text, req.language, req.tamil_engine, req.leave_out)
     except ValueError as e:
         raise HTTPException(400, problem_text(e))
     except Exception as e:

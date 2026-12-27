@@ -790,6 +790,7 @@ input[type="text"].trim-time { width: 92px; padding: 5px 8px; font-size: 0.85rem
 }
 
 .utt-card {
+  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);

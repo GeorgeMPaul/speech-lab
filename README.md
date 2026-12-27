@@ -36,7 +36,9 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    (more detailed morpheme analysis — needs [Foma](https://fomafst.github.io/)'s
    `flookup` on PATH, or set `THAMIZHI_FLOOKUP`; the FST models download
    automatically on first use). Language models download once on first
-   analysis, then everything runs offline.
+   analysis, then everything runs offline. Each speaker is summarised separately, and
+   fillers, immediate repeats and broken-off words can be left out, as in SALT. Tamil tense
+   is read from the verb endings (`backend/tamil_verbs.py`), written and spoken.
 4. **Text extraction** (OCR) — pull the text out of uploaded documents, whether they're *digital*
    PDFs (with a real text layer) or *scanned* pages and photos. Every page is
    classified: digital pages are read straight from the embedded text layer

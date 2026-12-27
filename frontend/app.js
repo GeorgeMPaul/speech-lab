@@ -515,7 +515,9 @@ function renderJobCard(job) {
   }
   if (player) player.connect();
 
-  copyBtn.addEventListener("click", () => copyText(copyBtn, jobText(job)));
+  // The transcript alone: the downloads also have the Tanglish.
+  copyBtn.addEventListener("click", () => copyText(copyBtn, job.els.ta.value));
+  copyBtn.title = "Copy the transcript, without the Tanglish";
   delBtn.addEventListener("click", () => removeJob(job));
 }
 
@@ -1036,6 +1038,7 @@ $("btn-morph").addEventListener("click", async () => {
         text,
         language: $("morph-language").value,
         tamil_engine: $("morph-engine").value,
+        leave_out: $("morph-leave-out").checked,
       }),
     });
     const data = await readJson(res);
@@ -1054,31 +1057,55 @@ const ENGINE_NAMES = {
   spacy: "spaCy", stanza: "Stanza", thamizhi: "ThamizhiMorph",
 };
 
-function renderMorphology(data) {
-  $("morph-meta").textContent =
-    `${LANG_NAMES[data.language] || data.language} · ${ENGINE_NAMES[data.engine] || data.engine}`;
-
-  /* --- summary cards --- */
-  const s = data.summary;
-  const box = $("morph-summary");
-  box.innerHTML = "";
-  const items = [
+/* What is reported for one speaker, as [name, value]. */
+function measures(s) {
+  const tenses = TENSE_ORDER.filter((t) => s.tense_distribution[t])
+    .map((t) => `${t} ${s.tense_distribution[t]}`).join(" · ");
+  return [
     ["Utterances", s.utterance_count],
     ["Total words", s.total_words],
     ["Nouns", s.total_nouns],
     ["Verbs", s.total_verbs],
     ["Noun : verb", s.noun_verb_ratio ?? "—"],
     ["MLU (words)", s.mlu_words],
+    ...(morphData.language === "en" ? [["MLU (morphemes)", s.mlu_morphemes ?? "—"]] : []),
+    ["Type–token ratio", s.type_token_ratio],
+    ["Verb tenses", tenses || "—"],
+    ["Left out", s.left_out],
   ];
-  if (s.mlu_morphemes != null) items.push(["MLU (morphemes)", s.mlu_morphemes]);
-  items.push(["Type–token ratio", s.type_token_ratio]);
-  const tenses = TENSE_ORDER
-    .filter((t) => s.tense_distribution[t])
-    .map((t) => `${t} ${s.tense_distribution[t]}`)
-    .join(" · ");
-  items.push(["Verb tenses", tenses || "—"]);
+}
 
-  for (const [label, value] of items) {
+function renderMorphology(data) {
+  $("morph-meta").textContent =
+    `${LANG_NAMES[data.language] || data.language} · ${ENGINE_NAMES[data.engine] || data.engine}`;
+
+  $("morph-notes").replaceChildren(...data.notes.map((text) => {
+    const p = document.createElement("p");
+    p.className = "notice";
+    p.textContent = text;
+    return p;
+  }));
+
+  /* --- summary: a column for each speaker, or cards if there is only one --- */
+  const box = $("morph-summary"), several = data.speakers.length > 0;
+  $("morph-speakers").parentElement.classList.toggle("hidden", !several);
+  box.classList.toggle("hidden", several);
+  if (several) {
+    const columns = data.speakers.map((p) => measures(p.summary));
+    const head = document.createElement("tr"), rows = [head];
+    const cell = (tr, tag, text) => { const c = document.createElement(tag); c.textContent = text; tr.append(c); };
+    cell(head, "th", "");
+    for (const p of data.speakers) cell(head, "th", p.speaker || "No label");
+    columns[0].forEach(([label], n) => {
+      const tr = document.createElement("tr");
+      cell(tr, "th", label);
+      for (const column of columns) cell(tr, "td", column[n][1]);
+      rows.push(tr);
+    });
+    $("morph-speakers").replaceChildren(...rows);
+  }
+  box.innerHTML = "";
+  for (const [label, value] of measures(data.summary)) {
     const card = document.createElement("div");
     card.className = "stat-card";
     const v = document.createElement("div");
@@ -1114,7 +1141,9 @@ function renderMorphology(data) {
       `<span class="chip chip-noun">nouns ${u.noun_count}</span>` +
       `<span class="chip chip-verb">verbs ${u.verb_count}</span>` +
       `<span class="chip">words ${u.word_count}</span>` +
-      (tenseStr ? `<span class="chip chip-tense">${tenseStr}</span>` : "");
+      (tenseStr ? `<span class="chip chip-tense">${tenseStr}</span>` : "") +
+      (u.left_out.length ? `<span class="chip" title="Fillers, repeats and broken-off words">left out: ` +
+        `${u.left_out.map((w) => escapeHtml(w.word)).join(", ")}</span>` : "");
     head.append(title, counts);
 
     const table = document.createElement("table");
@@ -1154,25 +1183,17 @@ function escapeHtml(s) {
 }
 
 function morphReport(data) {
-  const s = data.summary;
   const lines = [];
   lines.push("MORPHOLOGICAL ANALYSIS (Speech Elf)");
   lines.push(`Language: ${LANG_NAMES[data.language] || data.language}` +
              ` · Engine: ${ENGINE_NAMES[data.engine] || data.engine}`);
   lines.push("");
-  lines.push("SUMMARY");
-  lines.push(`  Utterances:        ${s.utterance_count}`);
-  lines.push(`  Total words:       ${s.total_words}`);
-  lines.push(`  Nouns:             ${s.total_nouns}`);
-  lines.push(`  Verbs:             ${s.total_verbs}`);
-  lines.push(`  Noun:verb ratio:   ${s.noun_verb_ratio ?? "—"}`);
-  lines.push(`  MLU (words):       ${s.mlu_words}`);
-  if (s.mlu_morphemes != null) lines.push(`  MLU (morphemes):   ${s.mlu_morphemes}`);
-  lines.push(`  Type–token ratio:  ${s.type_token_ratio}`);
-  const td = TENSE_ORDER.filter((t) => s.tense_distribution[t])
-    .map((t) => `${t} ${s.tense_distribution[t]}`).join(", ");
-  lines.push(`  Verb tenses:       ${td || "—"}`);
-  lines.push("");
+  for (const { speaker, summary } of data.speakers.length ? data.speakers : [{ summary: data.summary }]) {
+    lines.push(data.speakers.length ? `SUMMARY: ${speaker || "No label"}` : "SUMMARY");
+    for (const [label, value] of measures(summary)) lines.push(`  ${(label + ":").padEnd(19)}${value}`);
+    lines.push("");
+  }
+  if (data.notes.length) lines.push("CHECK", ...data.notes.map((n) => `  ${n}`), "");
   lines.push("UTTERANCES");
   data.utterances.forEach((u, i) => {
     lines.push(`${i + 1}. ${u.speaker ? u.speaker + ": " : ""}${u.text}`);
@@ -1180,7 +1201,8 @@ function morphReport(data) {
       (Object.keys(u.tenses).length
         ? " · tenses: " + TENSE_ORDER.filter((t) => u.tenses[t])
             .map((t) => `${t} ×${u.tenses[t]}`).join(", ")
-        : ""));
+        : "") +
+      (u.left_out.length ? ` · left out: ${u.left_out.map((w) => w.word).join(", ")}` : ""));
     for (const w of u.words) {
       lines.push(`     ${w.word} — ${w.lemma || ""} · ${w.pos}` +
         (w.tense ? ` · ${w.tense}` : "") +
