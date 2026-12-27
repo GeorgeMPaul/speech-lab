@@ -68,6 +68,23 @@ def test_an_account_can_not_slip_in_while_the_first_is_made(web):
     assert list(auth.load_users()) == ["one"]
 
 
+def test_a_new_login_from_the_window_keeps_the_rest(web):
+    assert first_account(web).status_code == 200
+    vault = {"wrapped": "locked"}
+    auth.set_vault("slp", vault)
+    old = auth.load_users()["slp"]
+    ask = {"username": "SLP", "password": "another-password-77", "reset": True}
+    assert web.post("/api/setup/account", json=ask).status_code == 403
+    assert web.post("/api/setup/account", headers=KEY, json={**ask, "username": "nobody"}).status_code == 404
+    draft = web.post("/api/setup/account", headers=KEY, json=ask).json()
+    code = auth.totp_code(draft["key"], int(time.time()) // 30)
+    done = web.post("/api/setup/account/confirm", headers=KEY, json={"id": draft["id"], "code": code, "reset": True})
+    assert done.status_code == 200
+    new = auth.load_users()["slp"]
+    assert list(auth.load_users()) == ["slp"] and new["vault"] == vault and new["admin"]
+    assert new["totp"] != old["totp"]
+
+
 @pytest.fixture
 def shop(monkeypatch):
     """A web server with one file, which breaks off the first download half-way."""

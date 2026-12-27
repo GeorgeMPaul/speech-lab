@@ -640,18 +640,22 @@ def anyone_can_sign_in() -> bool:
     return any(rec.get("totp") for rec in read_users().values())
 
 
-def confirm_first(draft_id: str, code: str) -> None:
-    """The first account needs no approval, and approves the ones after it."""
+def confirm_first(draft_id: str, code: str, reset: bool = False) -> None:
+    """The first account needs no approval, and approves the ones after it. With reset,
+    someone who is here already gets a new password and phone, and keeps the rest."""
     with _store_lock:
         d = _checked_draft(draft_id, code)
-        if anyone_can_sign_in():
+        if reset and d["username"] not in read_users():
+            raise LoginError(404, "There is no account with this name here.")
+        if not reset and anyone_can_sign_in():
             raise LoginError(409, "There is an account already. Sign in, or ask for one.")
         del _drafts[draft_id]
         set_login(d["username"], d["login"])
-        users = read_users()
-        users[d["username"]]["admin"] = True
-        save_users(users)
-    _log("FIRST LOGIN", d["username"], d["address"])
+        if not reset:
+            users = read_users()
+            users[d["username"]]["admin"] = True
+            save_users(users)
+    _log("LOGIN RESET FROM THE WINDOW" if reset else "FIRST LOGIN", d["username"], d["address"])
 
 
 def confirm_request(draft_id: str, code: str) -> str:

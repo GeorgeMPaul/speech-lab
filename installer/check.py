@@ -52,10 +52,7 @@ def main(web: httpx.Client) -> None:
     web.post("/api/setup/download", headers=setup, json={"whisper": "small"}).raise_for_status()
     while (state := web.get("/api/setup", headers=setup).json())["download"]["running"]:
         time.sleep(2)
-    # Verbatim English is optional: everything else works without it.
-    check("models", state["whisper"]["small"]["here"] and state["missing"] in ([], ["Verbatim English"]),
-          state["download"]["problems"])
-    print("     not downloaded:", state["missing"], flush=True)
+    check("models", state["whisper"]["small"]["here"] and not state["missing"], state["download"]["problems"])
 
     for _ in range(3):  # a code counts once, so the one from above may be used up
         code = auth.totp_code((HOME / "check-key").read_text(), int(time.time()) // 30)

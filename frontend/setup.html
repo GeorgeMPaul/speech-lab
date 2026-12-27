@@ -27,9 +27,9 @@
 <main class="login-wrap">
   <form class="login-card hidden" id="step1" method="post" action="/setup.html">
     <p class="step">Step 1 of 3</p>
-    <h2>Welcome to Speech Elf</h2>
-    <p>Everything stays on this computer. First, choose the name and password that you will
-       sign in with here.</p>
+    <h2 id="hello">Welcome to Speech Elf</h2>
+    <p id="about">Everything stays on this computer. First, choose the name and password that you
+       will sign in with here.</p>
     <label class="field">
       <span class="field-label">Username</span>
       <input type="text" id="username" autocomplete="username" autocapitalize="off"
@@ -83,7 +83,7 @@
 
   <div class="login-card hidden" id="ready">
     <h2>Speech Elf is ready</h2>
-    <p>Sign in with your new name, password and the code from your phone. You will then see a
+    <p id="after">Sign in with your new name, password and the code from your phone. You will then see a
        recovery key once. Write it down and keep it safe.</p>
     <p>To protect the recordings on this computer, turn on <b id="disk">disk encryption</b> and
        lock the screen when you leave.</p>
