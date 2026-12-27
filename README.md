@@ -96,7 +96,8 @@ an authenticator app, and downloads the speech models once (1 to 3.6 GB). After 
 works without the internet. Keep the small window open while you use it.
 
 Forgot the password, or have a new phone? Press **Forgot password or new phone** in the small
-window. Your recovery key then opens what you saved before.
+window. Your recovery key then opens what you saved before. **Speech models** adds another size,
+such as a smaller one if transcription is slow.
 
 Only this computer can open it. Accounts and models are kept in `%LOCALAPPDATA%\Speech Elf`
 or `~/Library/Application Support/Speech Elf`; a new version keeps them. On Windows the

@@ -16,6 +16,8 @@ const SIZES = {
 };
 const gb = (bytes) => (bytes / 1e9).toFixed(1) + " GB";
 let draft = null;
+// "Speech models" in that window: add another size later.
+let adding = new URLSearchParams(location.search).has("models");
 
 const show = (id) => {
   for (const card of document.querySelectorAll(".login-card")) card.classList.toggle("hidden", card.id !== id);
@@ -93,7 +95,7 @@ function offer(state) {
     input.checked = size === (have || state.advised);
     const text = document.createElement("span");
     const title = document.createElement("b");
-    title.textContent = `${name} · ${gb(state.whisper[size].bytes)}`;
+    title.textContent = `${name} · ${state.whisper[size].here ? "on this computer" : gb(state.whisper[size].bytes)}`;
     if (size === state.advised) title.textContent += " · suits this computer";
     text.append(title, document.createElement("br"), about);
     label.append(input, text);
@@ -124,7 +126,7 @@ async function watch() {
 el("step3").addEventListener("submit", async (e) => {
   e.preventDefault();
   const size = el("step3").querySelector("input:checked").value;
-  if (await call("/download", { whisper: size }, el("step3"))) watch();
+  if (await call("/download", { whisper: size }, el("step3"))) { adding = false; watch(); }
 });
 
 async function next(state) {
@@ -139,7 +141,8 @@ async function next(state) {
   if (!state.account) { show("step1"); el("username").focus(); return; }
   if (state.download.running) { show("step3"); watch(); return; }
   const whisper = Object.values(state.whisper).some((w) => w.here);
-  if (whisper && !state.download.problems.length) { show("ready"); return; }
+  if (adding && whisper) el("step3").querySelector(".step").textContent = "Speech models";
+  if (whisper && !adding && !state.download.problems.length) { show("ready"); return; }
   offer(state);
   progress(state.download);
   show("step3");
