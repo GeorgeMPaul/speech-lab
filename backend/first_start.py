@@ -34,7 +34,6 @@ _MEDIUM = "Systran/faster-whisper-medium", "08e178d48790749d25932bbc082711ddcfdf
 _SMALL = "Systran/faster-whisper-small", "536b0662742c02347bc0e980a01041f333bce120"
 _TAMIL = "OpenVoiceOS-Model-Exports/ai4bharat-indicconformer-ta-onnx", "10e43940d12106763c3aebe1922b70d37fc0c6fd"
 _WHO = "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0", "9403a6902bb58e3d5ae8c7e77c3422de279db2e0"
-_RELEASE = "https://github.com/GeorgeMPaul/speech-lab/releases/download/models-1/whisper-verbatim-en."
 _SMALL_WORDS = ("fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
                 "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913")
 
@@ -76,18 +75,11 @@ MODELS = {
         ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
          "wespeaker_en_voxceleb_resnet34_LM.onnx", "voices.onnx", 26530589,
          "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b")],
-    "whisper-verbatim-en": [
-        (_RELEASE + name, name, size, sha) for name, size, sha in (
-            ("config.json", 1405, "c805eff43fc2a1d00d5cfa315e4b2230895f34994257c185959808a116e7c4f0"),
-            ("preprocessor_config.json", 340, "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711"),
-            ("tokenizer.json", 3930645, "5c1bf30c9e716e1477bedef846b01be0013daecb89e9e3ef7ab89b23c178df1b"),
-            ("vocabulary.json", 1068114, "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1"),
-            ("model.bin", 814054531, "c16792de50fa73cde9531683e3df9767cce989fe9639b7d8bbad4da5d8fb39d5"))],
 }
 NAMES = {"whisper-large": "Whisper large", "whisper-medium": "Whisper medium",
          "whisper-small": "Whisper small", "indic-conformer-ta": "Informal Tamil",
-         "speakers": "Telling speakers apart", "whisper-verbatim-en": "Verbatim English"}
-ALWAYS = ("indic-conformer-ta", "speakers", "whisper-verbatim-en")
+         "speakers": "Telling speakers apart"}
+ALWAYS = ("indic-conformer-ta", "speakers")
 # size: gigabytes of memory in the computer from which it is advised
 WHISPER = {"large": 15, "medium": 7, "small": 0}
 

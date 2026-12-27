@@ -92,13 +92,14 @@ Both warnings appear because the files carry no paid certificate. Only continue 
 from the releases page above.
 
 Then start Speech Elf. A small window opens, and the browser asks for a name, a password and
-an authenticator app, and downloads the speech models once (1.8 to 4.4 GB). After that it
+an authenticator app, and downloads the speech models once (1 to 3.6 GB). After that it
 works without the internet. Keep the small window open while you use it.
 
 Only this computer can open it. Accounts and models are kept in `%LOCALAPPDATA%\Speech Elf`
 or `~/Library/Application Support/Speech Elf`; a new version keeps them. On Windows the
-uninstaller asks whether to delete them. On a Mac, delete that folder yourself. EasyOCR and
-the models that need a Hugging Face login are not included.
+uninstaller asks whether to delete them. On a Mac, delete that folder yourself. EasyOCR,
+Verbatim Whisper (English) and the models that need a Hugging Face login are not included. English
+is transcribed with Whisper, which leaves out most uh and um.
 
 `installer/build.py` makes these files, and `.github/workflows/installers.yml` builds them
 and tries them out on a Windows and a Mac computer.

@@ -7,6 +7,10 @@ on:
       version:
         description: Version number, such as 1.0.0
         default: "0.0.0"
+      publish:
+        description: Put both on the public releases page, if they pass
+        type: boolean
+        default: false
   pull_request:
     paths: ["installer/**", ".github/workflows/installers.yml", "backend/requirements.txt",
             "backend/first_start.py", "backend/places.py"]
@@ -116,3 +120,26 @@ jobs:
           app="/Applications/Speech Elf.app/Contents/Resources"
           "$app/python/bin/python3" -s installer/check.py "$app"
           codesign --verify --strict "/Applications/Speech Elf.app"
+  publish:
+    if: inputs.publish
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+      - run: |
+          sha256sum Speech-Elf-Setup.exe Speech-Elf.dmg | tee SHA256SUMS.txt
+          gh release create "v$VERSION" Speech-Elf-Setup.exe Speech-Elf.dmg SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Speech Elf $VERSION" --notes-file - <<'NOTES'
+          **Windows 10 or 11 (64-bit):** download `Speech-Elf-Setup.exe` and open it. If Windows says it protected your PC, choose **More info**, then **Run anyway**.
+
+          **Mac with an Apple chip (M1 or later), macOS 15 or later:** download `Speech-Elf.dmg`, open it and drag Speech Elf onto Applications. If macOS refuses to open it, go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+
+          The first start asks for a name, a password and an authenticator app, and downloads the speech models once (1 to 3.6 GB). After that it works without the internet, and recordings stay on the computer.
+          NOTES
+        env:
+          GH_TOKEN: ${{ github.token }}
