@@ -497,10 +497,13 @@ function renderJobCard(job) {
   const people = document.createElement("div");
   people.className = "job-people";
   people.hidden = true;
-  card.append(people, ta, romLabel, romTa, segBox);
+  const doubtNote = document.createElement("p");
+  doubtNote.className = "doubt-note";
+  doubtNote.hidden = true;
+  card.append(people, doubtNote, ta, romLabel, romTa, segBox);
   jobsBox.appendChild(card);
 
-  job.els = { card, status, people, ta, romLabel, romTa, segBox, media, player, viewBtn };
+  job.els = { card, status, people, ta, romLabel, romTa, segBox, media, player, viewBtn, doubtNote };
 
   // Restore saved content (when re-rendered from storage after a refresh).
   if (job.text) ta.value = job.text;
@@ -711,6 +714,7 @@ async function transcribeJob(job) {
           parts.push(evt.text);
           job.segments.push({
             start: evt.start, end: evt.end, text: evt.text, tanglish: evt.tanglish || "",
+            doubt: evt.doubt || [],
           });
           lastEnd = evt.end;
           ta.value = parts.join(" ");

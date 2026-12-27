@@ -92,14 +92,26 @@ def speech_chunks(audio: np.ndarray, threshold: float,
     """Speech regions as sample ranges, joined up to max_s seconds each."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-    regions = get_speech_timestamps(audio, VadOptions(
-        threshold=threshold, min_silence_duration_ms=300, speech_pad_ms=200,
-        max_speech_duration_s=max_s))
     limit = int(max_s * SAMPLE_RATE)
+    regions = get_speech_timestamps(audio, VadOptions(
+        threshold=threshold, min_silence_duration_ms=300, speech_pad_ms=200))
     out: list[tuple[int, int]] = []
     for r in regions:
-        if out and r["end"] - out[-1][0] <= limit:
-            out[-1] = (out[-1][0], r["end"])
-        else:
-            out.append((r["start"], r["end"]))
+        start, end = r["start"], r["end"]
+        if out and end - out[-1][0] <= limit:
+            out[-1] = (out[-1][0], end)
+            continue
+        while end - start > limit:  # nobody paused: cut where it is quietest, not mid-word
+            cut = _quietest(audio, start + limit // 2, start + limit)
+            out.append((start, cut))
+            start = cut
+        out.append((start, end))
     return out
+
+
+def _quietest(audio: np.ndarray, start: int, end: int) -> int:
+    """The middle of the quietest 60 ms between two places."""
+    step, width = SAMPLE_RATE // 100, 6
+    power = (audio[start:end][:(end - start) // step * step].reshape(-1, step) ** 2).mean(1)
+    sums = np.cumsum(np.pad(power, (1, 0)))
+    return start + (int(np.argmin(sums[width:] - sums[:-width])) + width // 2) * step

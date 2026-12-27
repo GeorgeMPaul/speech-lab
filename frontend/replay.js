@@ -348,6 +348,7 @@ const Replay = (() => {
       Lines.renderPeople(job, job.els.people, () => { typed(); refresh(); });
       viewBtn.classList.toggle("hidden", !lines);
       viewBtn.textContent = showLines ? "Full text" : "Lines";
+      noteDoubts();
       for (const el of lineTools) el.classList.toggle("hidden", !lines);
       playing = -1;
       if (showLines) {
@@ -362,8 +363,16 @@ const Replay = (() => {
       timeline.refresh();
     }
 
+    function noteDoubts() {
+      const note = job.els.doubtNote, count = inLines() ? Lines.doubts(job) : 0;
+      note.hidden = !count;
+      note.textContent = count === 1 ? "The model was unsure of the underlined word. Listen to it first."
+        : `The model was unsure of the ${count} underlined words. Listen to those first.`;
+    }
+
     // Something was typed in a line: the full text follows.
     function typed() {
+      noteDoubts();
       job.els.ta.value = job.text;
       job.els.romTa.value = job.tanglish;
       Lines.renderPeople(job, job.els.people, () => { typed(); refresh(); });

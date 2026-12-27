@@ -186,7 +186,8 @@ const Lines = (() => {
       job.lineStarts[field].splice(i, 1);
     }
     job.segments.splice(before, 2,
-      { ...job.segments[before], end: Math.max(job.segments[before].end, job.segments[i].end) });
+      { ...job.segments[before], doubt: [...doubtIn(job, before), ...doubtIn(job, i)],
+        end: Math.max(job.segments[before].end, job.segments[i].end) });
     return meet;
   }
 
@@ -239,6 +240,34 @@ const Lines = (() => {
     job[field] = value;
   }
 
+  /* ---- the words the model was unsure of ---- */
+
+  const doubtIn = (job, i) => job.segments[i].doubt || [];
+
+  /* The line in pieces, as [text, whether it is in doubt]. A word stops being in
+     doubt when it is corrected, since it is then no longer the word the model wrote. */
+  function inDoubt(line, doubt) {
+    const left = [...doubt];
+    return line.split(/(\s+)/).map((word) => {
+      const n = left.indexOf(word);
+      if (n >= 0) left.splice(n, 1);
+      return [word, n >= 0];
+    });
+  }
+
+  /* A text box can't shade words, so the same words lie under it. */
+  function shade(under, line, doubt) {
+    under.replaceChildren(...inDoubt(line, doubt).map(([word, unsure]) => {
+      if (!unsure) return word;
+      const mark = document.createElement("mark");
+      mark.textContent = word;
+      return mark;
+    }));
+  }
+
+  const doubts = (job) => !has(job) ? 0 : job.segments.reduce((sum, s, i) =>
+    sum + (s.cut ? 0 : inDoubt(get(job, "text", i), doubtIn(job, i)).filter(([, unsure]) => unsure).length), 0);
+
   /* ---- the lines on the page ---- */
 
   function fit(boxes) { // for browsers where a text box can't grow by itself
@@ -271,15 +300,27 @@ const Lines = (() => {
         edit.className = field === "text" ? "seg-text" : "seg-rom";
         edit.setAttribute("aria-label", `${field === "text" ? "Line" : "Tanglish of line"} ${i + 1}`);
         edit.value = value;
+        const under = field === "text" && doubtIn(job, i).length ? document.createElement("div") : null;
+        if (under) {
+          under.className = "seg-doubt";
+          under.setAttribute("aria-hidden", "true");
+          shade(under, value, doubtIn(job, i));
+        }
         edit.addEventListener("focus", () => hooks.choose(i));
         edit.addEventListener("input", () => {
           remember(job, field + i);
           set(job, field, i, edit.value.replace(/\s*\n\s*/g, " "));
+          if (under) shade(under, edit.value, doubtIn(job, i));
           fit([edit]);
           hooks.changed();
         });
         edit.addEventListener("keydown", (e) => keys(e, edit, field, i));
-        words.append(edit);
+        if (under) {
+          const both = document.createElement("div");
+          both.className = "seg-shaded";
+          both.append(under, edit);
+          words.append(both);
+        } else words.append(edit);
       }
       row.append(time, words);
       return row;
@@ -326,5 +367,5 @@ const Lines = (() => {
     fit([...box.querySelectorAll("textarea")]);
   }
 
-  return { has, firstText, at, startsOf, followCuts, snapshot, restore, remember, undo, redo, typed, render, renderPeople, fit };
+  return { has, doubts, firstText, at, startsOf, followCuts, snapshot, restore, remember, undo, redo, typed, render, renderPeople, fit };
 })();

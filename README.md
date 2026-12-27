@@ -12,7 +12,8 @@ A private web app for speech-language pathologists (SLPs). Runs on your own comp
    down, skip back). **Pick the model**: Whisper small, medium
    or large-v3, or one of five [other local models](#tamil-indic-and-verbatim-models).
    **Verbatim** style, the default, aims to keep informal Tamil, repeats and fillers, and
-   shows pauses with their length, such as `(2.4)`. **Plain** leaves pauses out.
+   shows pauses with their length, such as `(2.4)`, and clear held sounds, such as `s::o`.
+   Words the model was unsure of are underlined. **Plain** leaves pauses out.
    For recordings with two or three people, **Speakers** labels each line `S1`, `S2` or
    `S3`, and a name typed once changes them all.
    Auto uses the Whisper model set in `config.env` only for English in Plain style.

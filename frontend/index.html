@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261227e">
+<link rel="stylesheet" href="styles.css?v=20261227f">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261227e"></script>
+<script src="theme.js?v=20261227f"></script>
 </head>
 <body>
 
@@ -68,7 +68,8 @@
       <li>Upload a recording only if you have the patient’s consent, or are otherwise allowed to use it. Keep names out of file names.</li>
       <li>Choose the language and a model. For Tamil, compare more than one model, because each makes different mistakes. Greyed-out models aren’t installed.</li>
       <li><b>Verbatim</b> aims to keep what was said, as it was said. For Tamil, <b>Auto</b> uses a model that keeps informal words, repeats and sounds such as “ah”. It writes English words in Tamil letters, often misspelt, and it can miss words. For English, <b>Auto</b> uses a model that keeps “uh”, repeats and broken-off sounds, in small letters and without full stops. It gets more words wrong than Whisper when speech is slurred, so compare it with Whisper large-v3 then. Always check it against the recording.</li>
-      <li>In Verbatim, <b>(2.4)</b> marks a pause of 2.4 seconds. Pauses under half a second aren’t shown. Long sounds aren’t marked: add colons yourself where a sound is held, as in போ::றேன். Pauses and colons aren’t counted as words in Morphology.</li>
+      <li>In Verbatim, <b>(2.4)</b> marks a pause of 2.4 seconds. Pauses under half a second aren’t shown. Two colons mark a held sound, as in போ::றேன்: 0.4 seconds or longer in English, 0.5 in Tamil. Only clear, steady sounds are found. In a test on English stuttering, fewer than half of the clips with a held sound were marked, so add the others yourself. Tamil has long vowels anyway, so some marks there are ordinary speech. Marks need <b>Auto</b> or a Whisper model. Pauses and colons aren’t counted as words in Morphology.</li>
+      <li>In the lines, a wavy underline shows a word the model was unsure of. In tests, more than half of these were wrong, but it also misses wrong words, so still listen to everything. The underline goes when you correct the word.</li>
       <li>If more than one person speaks, choose how many under <b>Speakers</b>. Each line then starts with a label: <b>S1</b> is whoever speaks first. Type a name such as Patient beside S1 to change it everywhere. The app can mix people up, above all in short replies or when they talk at once, so check the labels. To correct one line, change its label in the text.</li>
       <li><b>Plain</b> leaves pauses out. For English, <b>Auto</b> then uses Whisper, which tidies the text and leaves out “uh” and repeats. For Tamil it uses the same model as in Verbatim, because Whisper turns informal Tamil into written Tamil and can write words nobody said.</li>
       <li><b>Spelling key</b> helps Whisper and Tamil Whisper with names and special terms. The Indic models ignore it.</li>
@@ -457,14 +458,14 @@
 </main>
 
 
-<script src="notify.js?v=20261227e"></script>
-<script src="vault.js?v=20261227e"></script>
-<script src="docx.js?v=20261227e"></script>
-<script src="download.js?v=20261227e"></script>
-<script src="lines.js?v=20261227e"></script>
-<script src="timeline.js?v=20261227e"></script>
-<script src="replay.js?v=20261227e"></script>
-<script src="app.js?v=20261227e"></script>
-<script src="ocr.js?v=20261227e"></script>
+<script src="notify.js?v=20261227f"></script>
+<script src="vault.js?v=20261227f"></script>
+<script src="docx.js?v=20261227f"></script>
+<script src="download.js?v=20261227f"></script>
+<script src="lines.js?v=20261227f"></script>
+<script src="timeline.js?v=20261227f"></script>
+<script src="replay.js?v=20261227f"></script>
+<script src="app.js?v=20261227f"></script>
+<script src="ocr.js?v=20261227f"></script>
 </body>
 </html>
