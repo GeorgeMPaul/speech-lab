@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import Headers, MutableHeaders
 
 import auth
+import first_start
 import ipa
 import media
 import morphology
@@ -82,6 +83,8 @@ PUBLIC_PATHS = {"/login.html", "/account.html", "/styles.css", "/vault.js", "/fa
                 "/api/login", "/api/request", "/api/request/confirm",
                 "/fonts/parisienne-latin-ext.woff2", "/fonts/parisienne-latin.woff2",
                 "/fonts/quicksand-latin-ext.woff2", "/fonts/quicksand-latin.woff2"}
+if first_start.TOKEN:  # only the installed version, only from this computer: see first_start.py
+    PUBLIC_PATHS |= first_start.PATHS
 MB = 1024 * 1024
 MAX_PUBLIC_BYTES = 4096   # largest body accepted from someone not signed in
 PUBLIC_BODY_SECONDS = 10  # and the time they get to send it
@@ -313,6 +316,8 @@ def problem_text(e: Exception) -> str:
 
 app = FastAPI(title="Speech Elf", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionAuthMiddleware)
+if first_start.TOKEN:
+    app.include_router(first_start.router)
 
 
 class LoginRequest(BaseModel):
@@ -818,7 +823,8 @@ def dictate(
 
     try:
         result = transcription.transcribe_file(
-            tmp_path, language=lang, model=DICTATION_MODEL, hotwords=hot
+            tmp_path, language=lang, hotwords=hot,
+            model=DICTATION_MODEL if transcription.check_choice(DICTATION_MODEL, lang) is None else None,
         )
         return {
             "text": result.get("text", ""),

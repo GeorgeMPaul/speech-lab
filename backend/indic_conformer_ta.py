@@ -11,13 +11,13 @@ put in the right place. It has no way to accept key terms.
 import math
 import re
 import unicodedata
-from pathlib import Path
 
 import numpy as np
 
 import marks
+import places
 
-MODEL_DIR = Path(__file__).resolve().parent / "models" / "indic-conformer-ta"
+MODEL_DIR = places.MODELS / "indic-conformer-ta"
 FILES = ("config.json", "vocab.txt", "model.onnx", "model.onnx_data")
 SAMPLE_RATE = 16000
 LAST_PART_S = 0.15  # the model says when each part of a word is heard, not when it ends

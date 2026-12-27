@@ -76,6 +76,33 @@ from the internet either.
 
 ---
 
+## Easy install (Windows and Mac)
+
+For using Speech Elf on your own computer, without any technical steps. The files are on
+the [releases page](https://github.com/GeorgeMPaul/speech-lab/releases/latest).
+
+| | Windows | Mac |
+|---|---|---|
+| Needs | Windows 10 or 11, 64-bit | Apple chip (M1 or later), macOS 14 or later |
+| File | `Speech-Elf-Setup.exe` | `Speech-Elf.dmg` |
+| Install | Open it. No administrator password is needed. | Open it and drag Speech Elf onto Applications. |
+| The first time | If Windows says it protected your PC: **More info**, then **Run anyway**. | If macOS refuses: **System Settings > Privacy & Security > Open Anyway**. |
+
+Both warnings appear because the files carry no paid certificate. Only continue with a file
+from the releases page above.
+
+Then start Speech Elf. A small window opens, and the browser asks for a name, a password and
+an authenticator app, and downloads the speech models once (1.8 to 4.4 GB). After that it
+works without the internet. Keep the small window open while you use it.
+
+Only this computer can open it. Accounts and models are kept in `%LOCALAPPDATA%\Speech Elf`
+or `~/Library/Application Support/Speech Elf`; a new version keeps them. On Windows the
+uninstaller asks whether to delete them. On a Mac, delete that folder yourself. EasyOCR and
+the models that need a Hugging Face login are not included.
+
+`installer/build.py` makes these files, and `.github/workflows/installers.yml` builds them
+and tries them out on a Windows and a Mac computer.
+
 ## Quick start (Windows)
 
 Everything runs on your own computer. You need 64-bit Windows 10 or 11, about 8 GB
@@ -436,6 +463,8 @@ speech-lab/
 │   ├── media.py           # opens recordings safely
 │   ├── pdf.py             # transcripts as PDF (fonts/: Noto, SIL Open Font License)
 │   ├── check_updates.py   # security updates for the packages
+│   ├── first_start.py     # first account and model download of the installed version
+│   ├── places.py          # where the models are kept
 │   ├── website.py         # collects accounts asked for on a public website (optional)
 │   ├── marks.py           # pause and long-sound marks, kept out of word counts
 │   ├── speakers.py        # tells up to three speakers apart
@@ -449,6 +478,7 @@ speech-lab/
 ├── frontend/
 │   ├── index.html         # the four tools, no build step
 │   ├── login.html         # sign-in page
+│   ├── setup.html, setup.js  # first start of the installed version
 │   ├── account.html       # ask for an account or a reset
 │   ├── people.html        # approve requests
 │   ├── theme.js           # dark or light, and the button that switches
@@ -468,6 +498,7 @@ speech-lab/
 ├── run-offline.bat        # the same, without contacting the internet
 ├── go-public.bat          # opens the sign-in page to the internet (off by default)
 ├── go-private.bat         # closes it again
+├── installer/             # makes the Windows and Mac installers (see Easy install)
 ├── windows/isolate.ps1    # runs the app under its own Windows account
 └── tests/                 # attacks on the app, with made-up people
 ```

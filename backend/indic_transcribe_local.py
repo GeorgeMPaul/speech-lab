@@ -12,11 +12,11 @@ come out in Tamil letters. It has no way to accept key terms.
 
 import os
 import sys
-from pathlib import Path
 
+import places
 from indic_conformer import speech_chunks
 
-MODEL_DIR = Path(__file__).resolve().parent / "models" / "indic-transcribe-core"
+MODEL_DIR = places.MODELS / "indic-transcribe-core"
 SAMPLE_RATE = 16000
 LANGS = ("ta", "en")
 MAX_PIECE_S = 30.0   # the longest clip the model was trained on

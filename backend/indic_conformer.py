@@ -12,11 +12,12 @@ terms or a prompt, unlike Whisper.
 
 import json
 import os
-from pathlib import Path
 
 import numpy as np
 
-MODEL_DIR = Path(__file__).resolve().parent / "models" / "indic-conformer-600m"
+import places
+
+MODEL_DIR = places.MODELS / "indic-conformer-600m"
 ASSETS = MODEL_DIR / "assets"
 LANG = "ta"
 SAMPLE_RATE = 16000

@@ -21,7 +21,6 @@ as the whole transcript, in place of what was said.
 import os
 import re
 import threading
-from pathlib import Path
 
 from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions
@@ -32,6 +31,7 @@ import indic_transcribe_local
 import long_sounds
 import marks
 import media
+import places
 import speakers
 import tanglish
 
@@ -63,7 +63,7 @@ MODEL_ALIASES = {
 # Extra local models. These live in backend/models/ (never committed) and are
 # only ever read from disk: if the folder is missing the model is reported as
 # unavailable instead of being looked up online.
-MODELS_DIR = Path(__file__).resolve().parent / "models"
+MODELS_DIR = places.MODELS
 WHISPER_TAMIL_DIR = MODELS_DIR / "whisper-tamil-large-v2"
 WHISPER_TAMIL_PIECE_S = 10.0
 WHISPER_VERBATIM_DIR = MODELS_DIR / "whisper-verbatim-en"
@@ -101,9 +101,19 @@ LANGUAGE_PIECES = 6
 LANGUAGE_PIECE_S = 8.0
 
 
+def _whisper_source(size: str) -> str | None:
+    """Where this size of Whisper is: a folder, or else the name to look it up by, which
+    the installed version never does."""
+    folder = MODELS_DIR / f"whisper-{size}"
+    if (folder / "model.bin").is_file():
+        return str(folder)
+    return None if places.INSTALLED else MODEL_ALIASES[size]
+
+
 def model_status() -> list[dict]:
     """What the UI's model dropdown can offer on this machine."""
-    out = [{"id": m, "available": True, "reason": None} for m in MODEL_ALIASES]
+    out = [{"id": m, "available": bool(_whisper_source(m)),
+            "reason": None if _whisper_source(m) else "not downloaded"} for m in MODEL_ALIASES]
     for name, folder in CONVERTED.items():
         ready = (folder / "model.bin").is_file()
         out.append({"id": name, "available": ready,
@@ -179,8 +189,9 @@ def resolve_model(requested: str | None, language: str | None) -> str:
     """
     if requested and requested in MODEL_CHOICES:
         return requested
-    # auto: pick by language
-    return DEFAULT_MODEL_BY_LANG.get(language, DEFAULT_MODEL_BY_LANG[None])
+    # auto: pick by language, or the best one that is here
+    wanted = DEFAULT_MODEL_BY_LANG.get(language, DEFAULT_MODEL_BY_LANG[None])
+    return next((m for m in (wanted, "large", "medium", "small") if _whisper_source(m)), wanted)
 
 
 def get_model(size: str = "medium"):
@@ -199,7 +210,9 @@ def get_model(size: str = "medium"):
             raise RuntimeError(f"The model {size} is not downloaded.")
     else:
         size = size if size in MODEL_ALIASES else "medium"
-        source = MODEL_ALIASES[size]
+        source = _whisper_source(size)
+        if not source:
+            raise RuntimeError(f"Whisper {size} is not downloaded.")
     model = _models.get(size)
     if model is None:
         with _models_lock:

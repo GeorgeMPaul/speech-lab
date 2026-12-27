@@ -9,11 +9,12 @@ Voices are compared only within one recording. Nothing about a voice is kept, so
 no one is recognised from one recording to the next.
 """
 
-from pathlib import Path
 
 import numpy as np
 
-MODEL_DIR = Path(__file__).resolve().parent / "models" / "speakers"
+import places
+
+MODEL_DIR = places.MODELS / "speakers"
 SEGMENTATION, VOICES = MODEL_DIR / "segmentation.onnx", MODEL_DIR / "voices.onnx"
 MOST = 3
 # How different two voices must be to count as two people, when the number isn't given.

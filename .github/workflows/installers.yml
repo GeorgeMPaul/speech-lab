@@ -1,0 +1,115 @@
+# Builds the Windows and Mac installers and tries each one out, as a person would:
+# install, start the window, first account, model download, every tool, uninstall.
+name: Installers
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number, such as 1.0.0
+        default: "0.0.0"
+  pull_request:
+    paths: ["installer/**", ".github/workflows/installers.yml", "backend/requirements.txt",
+            "backend/first_start.py", "backend/places.py"]
+permissions:
+  contents: read
+env:
+  VERSION: ${{ inputs.version || '0.0.0' }}
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Get the tools that build it
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+          pip install -q pillow
+      - name: Build
+        shell: pwsh
+        run: python installer/build.py $env:VERSION
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Speech-Elf-Setup
+          path: build/Speech-Elf-Setup.exe
+          compression-level: 0
+      - name: Install it, with this computer's own Python and Tesseract out of the way
+        shell: pwsh
+        run: |
+          Rename-Item "C:\Program Files\Tesseract-OCR" "Tesseract-away"
+          $p = Start-Process build\Speech-Elf-Setup.exe "/VERYSILENT /SUPPRESSMSGBOXES /LOG=$env:TEMP\setup.log" -Wait -PassThru
+          if ($p.ExitCode) { Get-Content $env:TEMP\setup.log -Tail 40; exit 1 }
+          $app = "$env:LOCALAPPDATA\Programs\Speech Elf"
+          "{0:N0} MB to download, {1:N0} MB installed" -f ((Get-Item build\Speech-Elf-Setup.exe).Length / 1MB), ((Get-ChildItem $app -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - name: Start it from the Start menu
+        shell: pwsh
+        run: |
+          Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Speech Elf.lnk"
+          foreach ($n in 1..90) { Start-Sleep 1; try { $r = Invoke-WebRequest http://localhost:8747/login.html -TimeoutSec 2; break } catch {} }
+          if (-not $r) { Get-Content "$env:LOCALAPPDATA\Speech Elf\server.log" -Tail 40; exit 1 }
+          "Answered after $n s"
+          Get-Process pythonw | Stop-Process -Force
+          Start-Sleep 5
+          if (Get-NetTCPConnection -LocalPort 8747 -State Listen -ErrorAction Ignore) { "It kept running without its window"; exit 1 }
+      - name: Use every tool
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Speech Elf"
+          & "$app\python\python.exe" -s installer\check.py $app
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Uninstall it
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\Speech Elf"
+          Start-Process "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 10
+          if (Test-Path "$app\python") { "Files were left behind"; exit 1 }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Speech Elf")) { "It deleted the accounts without being asked"; exit 1 }
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Get the tools that build it
+        run: |
+          brew install -q tesseract dylibbundler
+          pip install -q pillow
+      - name: Build
+        run: python installer/build.py "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Speech-Elf-Mac
+          path: build/Speech-Elf.dmg
+          compression-level: 0
+      - name: Install it, with Homebrew's Tesseract out of the way
+        run: |
+          brew uninstall -q --ignore-dependencies tesseract leptonica
+          hdiutil attach -quiet build/Speech-Elf.dmg
+          ditto "/Volumes/Speech Elf/Speech Elf.app" "/Applications/Speech Elf.app"
+          hdiutil detach -quiet "/Volumes/Speech Elf"
+          du -sh build/Speech-Elf.dmg "/Applications/Speech Elf.app"
+      - name: Start it as from the Finder
+        run: |
+          open "/Applications/Speech Elf.app"
+          for n in $(seq 90); do sleep 1; curl -sfo /dev/null http://localhost:8747/login.html && break; done
+          curl -sf http://localhost:8747/login.html | grep -q "Speech Elf" || { tail -40 "$HOME/Library/Application Support/Speech Elf/server.log"; exit 1; }
+          echo "Answered after $n s"
+          pkill -f "start.py$"
+          sleep 5
+          if curl -sfo /dev/null http://localhost:8747/login.html; then echo "It kept running without its window"; exit 1; fi
+      - name: Use every tool
+        run: |
+          app="/Applications/Speech Elf.app/Contents/Resources"
+          "$app/python/bin/python3" -s installer/check.py "$app"
+          codesign --verify --strict "/Applications/Speech Elf.app"

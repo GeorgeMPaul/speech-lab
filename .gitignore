@@ -20,3 +20,4 @@ backend/models/
 
 # Model comparison output: contains full transcripts
 comparison/
+build/

@@ -623,17 +623,41 @@ def start_request(username: str, password: str, address: str) -> dict:
             "qr": qr_rows(totp_uri(username, secret))}
 
 
+def _checked_draft(draft_id: str, code: str) -> dict:
+    """The waiting account whose authenticator gave this code. Call with _store_lock held."""
+    d = _drafts.get(draft_id)
+    if not d or time.time() - d["created"] > DRAFT_SECONDS or d["tries"] >= 20:
+        _drafts.pop(draft_id, None)
+        raise LoginError(410, "This took too long. Please start again.")
+    d["tries"] += 1
+    if matching_step(d["login"]["totp"], re.sub(r"\s", "", code)) is None:
+        raise LoginError(400, "That code did not match. Check that the phone's clock "
+                              "is set automatically, then try the next code.")
+    return d
+
+
+def anyone_can_sign_in() -> bool:
+    return any(rec.get("totp") for rec in read_users().values())
+
+
+def confirm_first(draft_id: str, code: str) -> None:
+    """The first account needs no approval, and approves the ones after it."""
+    with _store_lock:
+        d = _checked_draft(draft_id, code)
+        if anyone_can_sign_in():
+            raise LoginError(409, "There is an account already. Sign in, or ask for one.")
+        del _drafts[draft_id]
+        set_login(d["username"], d["login"])
+        users = read_users()
+        users[d["username"]]["admin"] = True
+        save_users(users)
+    _log("FIRST LOGIN", d["username"], d["address"])
+
+
 def confirm_request(draft_id: str, code: str) -> str:
     """Step 2: prove the authenticator works. Returns the approval code."""
     with _store_lock:
-        d = _drafts.get(draft_id)
-        if not d or time.time() - d["created"] > DRAFT_SECONDS or d["tries"] >= 20:
-            _drafts.pop(draft_id, None)
-            raise LoginError(410, "This took too long. Please start again.")
-        d["tries"] += 1
-        if matching_step(d["login"]["totp"], re.sub(r"\s", "", code)) is None:
-            raise LoginError(400, "That code did not match. Check that the phone's clock "
-                                  "is set automatically, then try the next code.")
+        d = _checked_draft(draft_id, code)
         waiting = load_requests()
         _check_room(d["address"], waiting)
         del _drafts[draft_id]
