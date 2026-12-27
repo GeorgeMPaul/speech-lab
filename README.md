@@ -141,7 +141,8 @@ you can also just open it and read the notice.
 - Adding a language later: drop its `.traineddata` file into the `tessdata`
   folder (get them from [tessdata_best](https://github.com/tesseract-ocr/tessdata_best)).
 
-**EasyOCR** (better on phone photos, curved or low-contrast text)
+**EasyOCR** (a second opinion on curved or low-contrast text; it can't read Tamil, so
+those pages go to Tesseract)
 
 - `pip install easyocr` — no system install. It reuses the PyTorch that Stanza
   already pulls in, and downloads a detector + recogniser model the first time
@@ -156,7 +157,7 @@ more slowly.
 | Preset | Use it for |
 |---|---|
 | **Clean scan** | Flatbed scans of printed pages. Tesseract, 300 DPI, deskew + binarize. |
-| **Photo / phone camera** | Photographed pages — uneven light, slight angle. EasyOCR, denoise, extra contrast. |
+| **Photo / phone camera** | Photographed pages — uneven light, slight angle. Tesseract, denoise, extra contrast. |
 | **Dense text** | Small print, journals, multi-column reports. 400 DPI, automatic layout analysis. |
 | **Faint / handwriting-ish** | Pale photocopies, forms, block handwriting. Slowest, most aggressive cleanup. |
 
@@ -166,6 +167,11 @@ OCR layer already baked in), or used exclusively (`Text layer only` — instant,
 never runs OCR). Under **Advanced**, `PSM` controls how the page is segmented
 (6 = one uniform block, 11 = sparse/scattered text), and **Min confidence**
 drops words the engine isn't sure about.
+
+Every scanned page is first turned upright, evened out where light falls unevenly, and
+freed of table lines. Ruled tables come out with a tab between columns. If a page is
+plainly in a language you didn't pick, that language is added and the result says so.
+Multi-page TIFFs are read in full.
 
 ## Configuration — `config.env`
 
@@ -308,8 +314,7 @@ From then on `run.bat` starts Speech Elf as the Windows user `SpeechElf`, which 
 your private files, change the program or connect out. Use every model once before
 this, and run it again after you add a model or move the folder. Closing the `run.bat`
 window then doesn't stop Speech Elf: press a key in that window, or run
-`schtasks /end /tn "Speech Elf"`. For Tamil pages in Text extraction, use Tesseract unless EasyOCR's
-Tamil model was downloaded before. `-Undo` at the end of the command reverses it. Files outside your own user folder
+`schtasks /end /tn "Speech Elf"`. `-Undo` at the end of the command reverses it. Files outside your own user folder
 that every user of the computer may read, on a second drive for example, stay readable.
 
 **Before `go-public.bat`:** have someone independent test the app, make sure your ethics

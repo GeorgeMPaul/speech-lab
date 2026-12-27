@@ -217,7 +217,8 @@
     try {
       localStorage.setItem(
         SETTINGS_KEY,
-        JSON.stringify({ ...currentSettings(), _preset: activePreset })
+        // Not the pages, which belong to one document.
+        JSON.stringify({ ...currentSettings(), pages: undefined, _preset: activePreset })
       );
     } catch {}
   }
@@ -234,7 +235,6 @@
     if (engineOpt && !engineOpt.disabled) $("ocr-engine").value = saved.engine;
     set("ocr-mode", saved.mode);
     set("ocr-dpi", saved.dpi);
-    set("ocr-pages", saved.pages);
     set("ocr-psm", saved.psm);
     set("ocr-oem", saved.oem);
     set("ocr-whitelist", saved.whitelist);
@@ -494,13 +494,17 @@
     }
 
     running = false;
+    // The next document has other pages.
+    const range = $("ocr-pages").value.trim();
+    $("ocr-pages").value = "";
     const errors = jobs.filter((j) => j.status === "error").length;
     setStatus($("ocr-status"), "");
     if (errors) {
       notify(`${jobs.length - errors} done, ${errors} failed. The reason is beside each document.`,
         { kind: "error", title: "Some documents weren't read" });
     } else {
-      notify("Check the words marked as low confidence before you use it.",
+      notify((range ? `Only pages ${range} were read. ` : "") +
+        "Check the words marked as low confidence before you use it.",
         { kind: "success", title: done > 1 ? `${done} documents are read` : "Your document is read" });
     }
     updateControls();
@@ -520,7 +524,7 @@
     summary.classList.add("hidden");
     Object.values(views).forEach((v) => { v.innerHTML = ""; delete v.dataset.filled; });
 
-    const settings = currentSettings();
+    const settings = job.settings = currentSettings();
     const form = new FormData();
     form.append("file", job.file);
     form.append("settings", JSON.stringify(settings));
@@ -626,6 +630,10 @@
     const d = job.doc;
     const box = job.els.summary;
     const hist = d.confidence_histogram || {};
+    const notes = new Map();
+    for (const p of job.pages) {
+      for (const n of p.notes || []) notes.set(n, [...(notes.get(n) || []), p.index]);
+    }
     const total = Object.values(hist).reduce((a, b) => a + b, 0) || 1;
 
     const stat = (label, value, hint) =>
@@ -640,6 +648,8 @@
     }[d.source] || d.source;
 
     box.innerHTML =
+      [...notes].map(([n, pages]) => `<p class="notice">${job.pages.length > 1
+        ? `Page ${pages.join(", ")}: ` : ""}${escapeHtml(n)}</p>`).join("") +
       `<div class="ocr-stats">` +
         stat("Document", escapeHtml(sourceLabel), "") +
         stat("Engine", escapeHtml(d.engine || "text layer"),
@@ -832,7 +842,7 @@
     try {
       const form = new FormData();
       form.append("file", job.file);
-      form.append("settings", JSON.stringify(currentSettings()));
+      form.append("settings", JSON.stringify(job.settings));
       const res = await fetch(API + "/api/ocr/pdf", { method: "POST", body: form });
       if (!res.ok) {
         const raw = await res.text();

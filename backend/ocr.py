@@ -30,6 +30,7 @@ imports, `capabilities()` reports why, and the UI greys that option out.
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import math
 import os
@@ -60,6 +61,8 @@ except Exception as e:  # pragma: no cover
 
 try:
     import fitz  # PyMuPDF
+
+    fitz.no_recommend_layout()  # it advertises a package each time a table is looked for
 
     _FITZ_ERR = None
 except Exception as e:  # pragma: no cover
@@ -111,7 +114,7 @@ ALLOWED_EXTENSIONS = IMAGE_EXTENSIONS | DOC_EXTENSIONS
 
 # Pillow and MuPDF go by a file's contents, not its name, and know many formats
 # that are not page images. Only these may be opened, whatever a file is called.
-IMAGE_FORMATS = ("PNG", "JPEG", "MPO", "TIFF", "BMP", "GIF", "WEBP", "PPM")
+IMAGE_FORMATS = ("PNG", "JPEG", "TIFF", "BMP", "GIF", "WEBP", "PPM")
 if Image is not None:
     Image.MAX_IMAGE_PIXELS = 100_000_000  # refused above twice this
 
@@ -160,10 +163,10 @@ PRESETS: dict[str, dict[str, Any]] = {
         "label": "Photo / phone camera",
         "hint": "Uneven lighting, slight angle, coloured background.",
         "settings": {
-            "engine": "easyocr", "dpi": 300, "psm": 6, "oem": 3,
+            "engine": "tesseract", "dpi": 300, "psm": 3, "oem": 3,
             "grayscale": True, "deskew": True, "denoise": True,
             "binarize": False, "contrast": 1.5, "sharpen": True,
-            "min_confidence": 30,
+            "min_confidence": 0,
         },
     },
     "dense-text": {
@@ -279,8 +282,7 @@ class Settings:
         # EasyOCR can only combine languages that share a script; English is
         # the one universal companion, so keep en + the first non-Latin one.
         codes = [LANGUAGES[l]["easyocr"] for l in self.languages]
-        latin = {"en", "fr", "de", "es"}
-        non_latin = [c for c in codes if c not in latin]
+        non_latin = [c for c in codes if c not in _LATIN]
         if non_latin:
             keep = [non_latin[0]]
             if "en" in codes:
@@ -390,7 +392,7 @@ def _easyocr_status() -> dict[str, Any]:
         }
     return {
         "ok": True,
-        "languages": list(LANGUAGES.keys()),
+        "languages": [code for code in LANGUAGES if code not in _NOT_IN_EASYOCR],
         "loaded": sorted(_easyocr_readers.keys()),
         "note": "Downloads a detector/recogniser model on first use, then offline.",
     }
@@ -503,11 +505,171 @@ def _estimate_skew(img) -> float:
         return 0.0
 
 
+# The scripts Tesseract tells apart, as our language codes.
+SCRIPTS = {"Latin": "en", "Tamil": "ta", "Devanagari": "hi", "Malayalam": "ml",
+           "Telugu": "te", "Kannada": "kn", "Arabic": "ar"}
+_LATIN = {"en", "fr", "de", "es"}
+# EasyOCR's Tamil model does not load, and it has none for Malayalam.
+_NOT_IN_EASYOCR = {"ta", "ml"}
+
+
+def _orientation(img) -> dict[str, Any] | None:
+    """How far the page must be turned to be upright, and its script, if Tesseract can say."""
+    if pytesseract is None:
+        return None
+    try:
+        osd = pytesseract.image_to_osd(img, output_type=pytesseract.Output.DICT)
+    except Exception:  # too little text, or no Tesseract
+        return None
+    return {
+        "rotate": osd.get("rotate"),
+        "orientation_confidence": osd.get("orientation_conf"),
+        "script": osd.get("script"),
+        "script_confidence": osd.get("script_conf"),
+    }
+
+
+def _reads_better_turned(img, turn: int, s: Settings) -> bool:
+    """Settle a doubtful direction by reading the page both ways."""
+    def sure(page) -> float:
+        page.thumbnail((2000, 2000))
+        data = pytesseract.image_to_data(page, lang=s.tesseract_langs(), config="--psm 3",
+                                         output_type=pytesseract.Output.DICT)
+        return sum(float(c) for c, t in zip(data["conf"], data["text"])
+                   if t.strip() and float(c) > 60)
+    try:
+        return sure(img.rotate(-turn, expand=True)) > 1.2 * sure(img.copy())
+    except Exception:
+        return False
+
+
+def _even_light(gray):
+    """Make the paper equally white everywhere, so a shadow isn't taken for ink."""
+    arr = np.asarray(gray, dtype=np.float32)
+    small = gray.resize((max(1, gray.width // 16), max(1, gray.height // 16)), Image.BOX)
+    # Text covers little of any patch, so its brightest part is the paper.
+    paper = small.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(4))
+    light = np.asarray(paper.resize(gray.size, Image.BILINEAR), dtype=np.float32)
+    # A dark patch this deep is a picture or a dark page, not a shadow.
+    light = np.maximum(light, 60)
+    return Image.fromarray(np.minimum(arr / light * 255, 255).astype("uint8"))
+
+
+def _long_runs(ink, length: int):
+    """The pixels of ink that are part of a horizontal run of at least this length."""
+    padded = np.zeros((ink.shape[0], ink.shape[1] + 2), dtype=np.int8)
+    padded[:, 1:-1] = ink
+    edges = np.diff(padded, axis=1).ravel()
+    starts, ends = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)
+    long = ends - starts >= length
+    marks = np.zeros(edges.size + 1, dtype=np.int32)
+    marks[starts[long]] = 1
+    marks[ends[long]] -= 1
+    return np.cumsum(marks[:-1]).reshape(ink.shape[0], -1)[:, :-1] > 0
+
+
+def _spans(on, gap: int = 12) -> list[tuple[int, int]]:
+    """Where on is true, as (start, end), taking places less than gap apart together."""
+    places = np.flatnonzero(on)
+    if not len(places):
+        return []
+    return [(int(g[0]), int(g[-1]) + 1)
+            for g in np.split(places, np.flatnonzero(np.diff(places) > gap) + 1)]
+
+
+def _take_out_rules(gray) -> tuple[Any, list[dict[str, list[int]]]]:
+    """Remove a table's ruled lines, which make Tesseract skip the text between them.
+
+    Also returns where the rows and columns of each table are divided.
+    """
+    # Slightly thickened, so that a faint or tilted line in a photo stays whole.
+    ink = np.asarray(gray.filter(ImageFilter.MinFilter(3))) < 190
+    # A dark table top around the page, or a picture, is not a line.
+    solid = Image.fromarray((ink * 255).astype("uint8")).reduce(4).point(lambda v: 255 * (v > 200))
+    solid = solid.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MaxFilter(9)).resize(gray.size)
+    ink &= np.asarray(solid) == 0
+    # Longer than any letter stroke, and short enough to survive a slight tilt.
+    across = _long_runs(ink, max(80, gray.width // 25))
+    down = _long_runs(ink.T, max(60, gray.height // 60)).T
+    tables, rules = [], np.zeros_like(ink)
+    for top, bottom in _spans(down.any(axis=1)):
+        part = slice(max(0, top - 8), bottom + 8)
+        wide = np.flatnonzero(across[part].any(axis=0))
+        if bottom - top < 40 or not len(wide):
+            continue
+        middles = lambda spans, first=0: [first + (a + b) // 2 for a, b in spans]
+        rows = middles(_spans(across[part].sum(axis=1) > np.ptp(wide) * 0.5), part.start)
+        columns = middles(_spans(down[top:bottom].sum(axis=0) > (bottom - top) * 0.5))
+        # The edge of the page is not a column: columns are where the row lines run.
+        run = [np.flatnonzero(across[max(0, y - 2):y + 3].any(axis=0)) for y in rows]
+        if run:
+            left, right = min(r[0] for r in run) - 9, max(r[-1] for r in run) + 9
+            columns = [x for x in columns if left <= x <= right]
+        # One cell is only a frame around something.
+        if len(rows) > 1 and len(columns) > 1 and len(rows) + len(columns) > 5:
+            tables.append({"rows": rows, "columns": columns})
+            for y in rows:
+                near = slice(max(0, y - 9), y + 10)
+                rules[near] |= across[near]
+            for x in columns:
+                near = slice(max(0, x - 9), x + 10)
+                rules[part, near] |= down[part, near]
+    if not tables:
+        return gray, []
+    rules = np.asarray(Image.fromarray((rules * 255).astype("uint8")).filter(ImageFilter.MaxFilter(3)))
+    return Image.fromarray(np.where(rules > 0, 255, np.asarray(gray)).astype("uint8")), tables
+
+
+def _table_block(words: list[dict[str, Any]], cells: list[list[Any]]) -> dict[str, Any] | None:
+    """The words of a table as one block: a line for each row, with tabs between columns.
+
+    cells holds, for each row, the (x0, y0, x1, y1) of each column, or None.
+    """
+    lines = []
+    for r, row in enumerate(cells):
+        texts, inside = [], []
+        for cell in row:
+            here = [w for w in words if cell and
+                    cell[0] <= w["bbox"][0] + w["bbox"][2] / 2 < cell[2] and
+                    cell[1] <= w["bbox"][1] + w["bbox"][3] / 2 < cell[3]]
+            texts.append(" ".join(w["text"] for w in here))
+            inside += here
+        if inside:
+            lines.append({
+                "id": f"r{r}", "text": "\t".join(texts), "words": inside,
+                "bbox": _union([w["bbox"] for w in inside]),
+                "confidence": round(sum(w["confidence"] for w in inside) / len(inside), 1),
+            })
+    if not lines:
+        return None
+    return {"id": "table", "bbox": _union([l["bbox"] for l in lines]), "lines": lines,
+            "confidence": round(sum(l["confidence"] for l in lines) / len(lines), 1)}
+
+
+def _with_tables(blocks: list[dict[str, Any]], tables: list[dict[str, Any] | None]) -> dict[str, Any]:
+    """Put each table among the other blocks, before the first one that starts below it."""
+    blocks = list(blocks)
+    for n, table in enumerate(t for t in tables if t):
+        table["id"] = f"table{n + 1}"
+        below = [i for i, b in enumerate(blocks) if b["bbox"][1] >= table["bbox"][1]]
+        blocks.insert(below[0] if below else len(blocks), table)
+    return {"blocks": blocks,
+            "text": "\n\n".join("\n".join(l["text"] for l in b["lines"]) for b in blocks).strip()}
+
+
 def preprocess(img, s: Settings) -> tuple[Any, dict[str, Any]]:
     """Apply the UI-selected cleanup steps. Returns (image, what-was-done)."""
-    applied: dict[str, Any] = {"skew_angle": 0.0, "steps": []}
+    applied: dict[str, Any] = {"skew_angle": 0.0, "steps": [], "notes": []}
     if Image is None:
         return img, applied
+
+    found = _orientation(img)
+    if found:
+        applied["orientation"] = found
+        turn = found["rotate"]
+        if turn and (found["orientation_confidence"] >= 2 or _reads_better_turned(img, turn, s)):
+            img = img.rotate(-turn, expand=True)
+            applied["steps"].append(f"turned {turn}°")
 
     if s.deskew:
         angle = _estimate_skew(img)
@@ -522,6 +684,17 @@ def preprocess(img, s: Settings) -> tuple[Any, dict[str, Any]]:
         img = img.convert("L")
         if s.grayscale:
             applied["steps"].append("grayscale")
+
+    if s.invert:
+        img = ImageOps.invert(img.convert("L"))
+        applied["steps"].append("invert")
+
+    if np is not None and img.mode == "L" and np.median(np.asarray(img)) > 100:
+        img = _even_light(img)
+        applied["steps"].append("even light")
+        img, applied["tables"] = _take_out_rules(img)
+        if applied["tables"]:
+            applied["steps"].append("table lines removed")
 
     if s.denoise:
         if _CV2 and np is not None:
@@ -547,10 +720,6 @@ def preprocess(img, s: Settings) -> tuple[Any, dict[str, Any]]:
         img, thr = _binarize(img)
         applied["steps"].append(f"binarize (Otsu {thr})")
         applied["otsu_threshold"] = thr
-
-    if s.invert:
-        img = ImageOps.invert(img.convert("L"))
-        applied["steps"].append("invert")
 
     return img, applied
 
@@ -621,6 +790,43 @@ def _render_page(page, dpi: int):
     return img, round(zoom * 72.0)
 
 
+def _open_document(path: str, filename: str) -> tuple[Any, bool, int]:
+    """(document, whether it is a PDF, number of pages). An image is opened too."""
+    if os.path.splitext(filename or path)[1].lower() == ".pdf":
+        doc = _open_pdf(path)
+        return doc, True, doc.page_count
+    image = _open_image(path)
+    # Only TIFF has pages. The frames of a GIF or WebP are an animation.
+    return image, False, getattr(image, "n_frames", 1) if image.format == "TIFF" else 1
+
+
+def _page_range(spec: str, total: int) -> list[int]:
+    pages = parse_page_range(spec, total)
+    if len(pages) > MAX_PAGES:
+        raise ValueError(f"{len(pages)} pages are selected; the limit is {MAX_PAGES} at a time. "
+                         f"Type a range under Pages, such as 1-{MAX_PAGES}.")
+    return pages
+
+
+def _page_image(doc, idx: int, is_pdf: bool, s: Settings) -> tuple[Any, int]:
+    """The page as a picture, and its resolution."""
+    if is_pdf:
+        return _render_page(doc[idx], s.dpi)
+    if getattr(doc, "n_frames", 1) > 1:
+        doc.seek(idx)
+    dpi = doc.info.get("dpi")
+    img = doc
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:
+        pass
+    img = img.convert("RGB")
+    if img.width * img.height > MAX_PIXELS:
+        scale = math.sqrt(MAX_PIXELS / (img.width * img.height))
+        img = img.resize((max(1, int(img.width * scale)), max(1, int(img.height * scale))))
+    return img, int(dpi[0]) if dpi and dpi[0] else s.dpi
+
+
 def _digital_text(page) -> dict[str, Any]:
     """Pull the embedded text layer out of a PDF page, with full geometry.
 
@@ -681,10 +887,49 @@ def _digital_text(page) -> dict[str, Any]:
         )
         b_index += 1
 
-    text = "\n".join(
-        "\n".join(l["text"] for l in b["lines"]) for b in blocks
-    ).strip()
-    return {"blocks": blocks, "text": text}
+    tables, areas = [], []
+    for table in _ruled_tables(page):
+        x0, y0, x1, y1 = table.bbox
+        words = [w for line in by_line.values() for w in line]
+        tables.append(_table_block(words, [row.cells for row in table.rows]))
+        if tables[-1]:
+            areas.append((x0, y0, x1, y1))
+    if not areas:
+        text = "\n".join("\n".join(l["text"] for l in b["lines"]) for b in blocks).strip()
+        return {"blocks": blocks, "text": text}
+    outside = lambda l: not any(
+        x0 <= l["bbox"][0] + l["bbox"][2] / 2 < x1 and y0 <= l["bbox"][1] + l["bbox"][3] / 2 < y1
+        for x0, y0, x1, y1 in areas)
+    for block in blocks:
+        block["lines"] = [l for l in block["lines"] if outside(l)]
+        block["bbox"] = _union([l["bbox"] for l in block["lines"]])
+    return _with_tables([b for b in blocks if b["lines"]], tables)
+
+
+def _ruled_tables(page) -> list[Any]:
+    try:
+        if not page.get_cdrawings():
+            return []
+        return [t for t in page.find_tables().tables if t.row_count > 1 and t.col_count > 1]
+    except Exception:  # the plain text is still right
+        return []
+
+
+def _is_scan_with_a_caption(page, digital: dict[str, Any]) -> bool:
+    """Whether the page is a picture whose own text layer is only a header or a stamp."""
+    size = abs(page.rect)
+    for image in page.get_image_info():
+        box = fitz.Rect(image["bbox"]) & page.rect
+        if box.is_empty or abs(box) < 0.25 * size:
+            continue
+        outside = sum(len(l["text"]) for b in digital["blocks"] for l in b["lines"])
+        over = sum(len(l["text"]) for b in digital["blocks"] for l in b["lines"]
+                   if fitz.Point(l["bbox"][0] + l["bbox"][2] / 2,
+                                 l["bbox"][1] + l["bbox"][3] / 2) in box)
+        # Text over the picture is a layer that an earlier reading put there.
+        if over < 100 and outside < 300:
+            return True
+    return False
 
 
 # ----------------------------------------------------------------------------
@@ -794,19 +1039,6 @@ def _ocr_tesseract(img, s: Settings) -> dict[str, Any]:
         "engine_detail": f"tesseract {status.get('version')} · {lang} · {config}",
     }
 
-    # Orientation & script detection is free information — grab it when the
-    # chosen PSM supports it, and never let a failure break the page.
-    try:
-        osd = pytesseract.image_to_osd(img, output_type=pytesseract.Output.DICT)
-        result["orientation"] = {
-            "rotate": osd.get("rotate"),
-            "orientation_confidence": osd.get("orientation_conf"),
-            "script": osd.get("script"),
-            "script_confidence": osd.get("script_conf"),
-        }
-    except Exception:
-        pass
-
     if s.include_hocr:
         try:
             result["hocr"] = pytesseract.image_to_pdf_or_hocr(
@@ -914,6 +1146,57 @@ def _union(boxes: list[list[float]]) -> list[float]:
     return [round(x0, 1), round(y0, 1), round(x1 - x0, 1), round(y1 - y0, 1)]
 
 
+def _for_this_page(s: Settings, engine: str, applied: dict[str, Any]) -> tuple[Settings, str]:
+    """Add the language a page is plainly written in, and avoid an engine that can't read it."""
+    found = applied.get("orientation") or {}
+    code = SCRIPTS.get(found.get("script"))
+    has_it = _LATIN & set(s.languages) if code == "en" else code in s.languages
+    tesseract = _tesseract_status()
+    if code and not has_it and found["script_confidence"] >= 2:
+        name = "English" if code == "en" else LANGUAGES[code]["name"]
+        if code in tesseract.get("languages", []):
+            s = copy.copy(s)
+            s.languages = [code, *s.languages]
+            applied["notes"].append(f"This page looks {name}, so {name} was added to the languages.")
+        else:
+            applied["notes"].append(f"This page looks {name}, but {name} isn't installed here.")
+    if engine == "easyocr" and _NOT_IN_EASYOCR & set(s.languages):
+        name = LANGUAGES[next(l for l in s.languages if l in _NOT_IN_EASYOCR)]["name"]
+        if not tesseract.get("ok"):
+            raise RuntimeError(f"EasyOCR can't read {name}. Install Tesseract to read this page.")
+        engine = "tesseract"
+        applied["notes"].append(f"Read with Tesseract, because EasyOCR can't read {name}.")
+    return s, engine
+
+
+def _read(img, s: Settings, engine: str, tables: list[dict[str, list[int]]]) -> dict[str, Any]:
+    """Read a prepared page: its tables cell by cell, the rest as running text."""
+    run = _ocr_easyocr if engine == "easyocr" else _ocr_tesseract
+    if not tables:
+        return run(img, s)
+    rest = img.copy()
+    inside = copy.copy(s)
+    inside.psm = 6  # one block of text: the other modes skip single letters and digits
+    blocks, dropped = [], 0
+    for t in tables:
+        rows, columns = t["rows"], t["columns"]
+        area = (columns[0], rows[0], columns[-1], rows[-1])
+        read = run(img.crop(area), inside)
+        dropped += read["dropped_low_confidence"]
+        words = [w for b in read["blocks"] for l in b["lines"] for w in l["words"]]
+        for w in words:
+            w["bbox"][0] += area[0]
+            w["bbox"][1] += area[1]
+        blocks.append(_table_block(words, [
+            [(x0, y0, x1, y1) for x0, x1 in zip(columns, columns[1:])]
+            for y0, y1 in zip(rows, rows[1:])]))
+        rest.paste(255, area)
+    result = run(rest, s)
+    result.update(_with_tables(result["blocks"], blocks))
+    result["dropped_low_confidence"] += dropped
+    return result
+
+
 def _pick_engine(s: Settings) -> str:
     """Resolve engine='auto' against what is actually installed."""
     if s.engine in ("tesseract", "easyocr"):
@@ -964,21 +1247,8 @@ def process_stream(
     engine_name = None
     doc = None
     try:
-        if is_pdf:
-            doc = _open_pdf(path)
-            total_pages = doc.page_count
-        else:
-            total_pages = 1
-
-        if total_pages > MAX_PAGES:
-            yield {
-                "type": "error",
-                "message": f"Document has {total_pages} pages; the limit is {MAX_PAGES}. "
-                           f"Use the page-range box to process it in parts.",
-            }
-            return
-
-        page_indices = parse_page_range(s.pages, total_pages)
+        doc, is_pdf, total_pages = _open_document(path, filename)
+        page_indices = _page_range(s.pages, total_pages)
 
         # Only resolve/load an engine if we might actually OCR something.
         needs_ocr_engine = s.mode != "text"
@@ -1000,7 +1270,7 @@ def process_stream(
         for n, idx in enumerate(page_indices, start=1):
             page_started = time.perf_counter()
             try:
-                page_out = _process_page(doc, idx, s, engine_name, is_pdf, path)
+                page_out = _process_page(doc, idx, s, engine_name, is_pdf)
             except Exception as e:
                 page_out = {
                     "index": idx + 1,
@@ -1031,7 +1301,7 @@ def process_stream(
                 pass
 
 
-def _process_page(doc, idx, s: Settings, engine_name, is_pdf, path) -> dict[str, Any]:
+def _process_page(doc, idx, s: Settings, engine_name, is_pdf) -> dict[str, Any]:
     """OCR (or text-extract) one page and return its full record."""
     out: dict[str, Any] = {"index": idx + 1}
 
@@ -1052,7 +1322,8 @@ def _process_page(doc, idx, s: Settings, engine_name, is_pdf, path) -> dict[str,
             digital = _digital_text(page)
             # A page with a handful of stray characters (a scanner's header, a
             # stamp) is still a scan — require real content before trusting it.
-            if len(digital["text"].strip()) < 12 and s.mode == "auto":
+            if s.mode == "auto" and (len(digital["text"].strip()) < 12
+                                     or _is_scan_with_a_caption(page, digital)):
                 digital = None
         if s.mode == "text":
             digital = digital or {"blocks": [], "text": ""}
@@ -1078,29 +1349,13 @@ def _process_page(doc, idx, s: Settings, engine_name, is_pdf, path) -> dict[str,
         width_px = out["page_size_pt"][0]
         height_px = out["page_size_pt"][1]
     else:
-        if is_pdf:
-            img, rendered_dpi = _render_page(doc[idx], s.dpi)
-        else:
-            img = _open_image(path)
-            try:
-                img = ImageOps.exif_transpose(img)
-            except Exception:
-                pass
-            img = img.convert("RGB")
-            dpi_tag = img.info.get("dpi")
-            rendered_dpi = int(dpi_tag[0]) if dpi_tag and dpi_tag[0] else s.dpi
-            if img.width * img.height > MAX_PIXELS:
-                scale = math.sqrt(MAX_PIXELS / (img.width * img.height))
-                img = img.resize(
-                    (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
-                )
-
+        img, rendered_dpi = _page_image(doc, idx, is_pdf, s)
         processed, applied = preprocess(img, s)
+        s, engine_name = _for_this_page(s, engine_name, applied)
+        out["notes"] = applied.pop("notes")
+        tables = applied.pop("tables", [])
         ocr_started = time.perf_counter()
-        if engine_name == "easyocr":
-            res = _ocr_easyocr(processed, s)
-        else:
-            res = _ocr_tesseract(processed, s)
+        res = _read(processed, s, engine_name, tables)
         res["ocr_ms"] = int((time.perf_counter() - ocr_started) * 1000)
 
         confs = [
@@ -1123,8 +1378,8 @@ def _process_page(doc, idx, s: Settings, engine_name, is_pdf, path) -> dict[str,
                 "ocr_ms": res["ocr_ms"],
             }
         )
-        if res.get("orientation"):
-            out["orientation"] = res["orientation"]
+        if applied.get("orientation"):
+            out["orientation"] = applied.pop("orientation")
         if res.get("hocr"):
             out["hocr"] = res["hocr"]
 
@@ -1265,43 +1520,25 @@ def searchable_pdf(path: str, filename: str = "", settings=None) -> bytes:
         raise RuntimeError("PyMuPDF is required for PDF export.")
 
     s = Settings(settings)
-    ext = os.path.splitext(filename or path)[1].lower()
-    is_pdf = ext == ".pdf"
     out = fitz.open()
-
-    if is_pdf:
-        src = _open_pdf(path)
-        indices = parse_page_range(s.pages, src.page_count)
-        if len(indices) > MAX_PAGES:
-            raise ValueError(f"At most {MAX_PAGES} pages at a time. Choose a page range.")
-        for idx in indices:
-            page = src[idx]
-            has_text = len(page.get_text().strip()) >= 12
-            if has_text and s.mode != "ocr":
-                out.insert_pdf(src, from_page=idx, to_page=idx)
-                continue
-            img, _ = _render_page(page, s.dpi)
-            processed, _ = preprocess(img, s)
+    src, is_pdf, total = _open_document(path, filename)
+    try:
+        for idx in _page_range(s.pages, total):
+            if is_pdf and s.mode != "ocr":
+                digital = _digital_text(src[idx])
+                if len(digital["text"]) >= 12 and not _is_scan_with_a_caption(src[idx], digital):
+                    out.insert_pdf(src, from_page=idx, to_page=idx)
+                    continue
+            processed, applied = preprocess(_page_image(src, idx, is_pdf, s)[0], s)
+            page_s, _ = _for_this_page(s, "tesseract", applied)
             pdf_bytes = pytesseract.image_to_pdf_or_hocr(
-                processed, lang=s.tesseract_langs(),
-                config=s.tesseract_config(), extension="pdf",
+                processed, lang=page_s.tesseract_langs(),
+                config=page_s.tesseract_config(), extension="pdf",
             )
             with fitz.open("pdf", pdf_bytes) as one:
                 out.insert_pdf(one)
+    finally:
         src.close()
-    else:
-        img = _open_image(path)
-        try:
-            img = ImageOps.exif_transpose(img)
-        except Exception:
-            pass
-        processed, _ = preprocess(img.convert("RGB"), s)
-        pdf_bytes = pytesseract.image_to_pdf_or_hocr(
-            processed, lang=s.tesseract_langs(),
-            config=s.tesseract_config(), extension="pdf",
-        )
-        with fitz.open("pdf", pdf_bytes) as one:
-            out.insert_pdf(one)
 
     data = out.tobytes(deflate=True)
     out.close()

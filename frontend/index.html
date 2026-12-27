@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Speech Elf</title>
 <meta name="description" content="Speech Elf — a private speech-therapy transcription & phonetics studio.">
-<link rel="stylesheet" href="styles.css?v=20261227d">
+<link rel="stylesheet" href="styles.css?v=20261227e">
 
 <!-- Applied before paint to avoid a flash of the wrong mode. -->
-<script src="theme.js?v=20261227d"></script>
+<script src="theme.js?v=20261227e"></script>
 </head>
 <body>
 
@@ -312,7 +312,10 @@
     <summary>How to use this</summary>
     <ul>
       <li>Start with a preset, then pick every language in the document.</li>
-      <li>For Tamil pages, choose <b>Tesseract</b> unless EasyOCR’s Tamil model is installed.</li>
+      <li>Pages that lie sideways or upside down are turned, shadows are evened out, and a missing language is added when a page is plainly written in it.</li>
+      <li>Tamil is always read with Tesseract. EasyOCR can’t read it.</li>
+      <li>Tables with ruled lines keep their rows and columns, so you can paste them into Excel. Tables without lines are read one column at a time.</li>
+      <li><b>Pages</b> applies to the documents you read next, then empties itself.</li>
       <li>Add PDFs or images and press <b>Extract text</b>. Pages that already contain text are read directly.</li>
       <li>Check the words marked as low confidence, and any numbers and names.</li>
       <li>Download the result before you leave, because it isn’t saved.</li>
@@ -454,14 +457,14 @@
 </main>
 
 
-<script src="notify.js?v=20261227d"></script>
-<script src="vault.js?v=20261227d"></script>
-<script src="docx.js?v=20261227d"></script>
-<script src="download.js?v=20261227d"></script>
-<script src="lines.js?v=20261227d"></script>
-<script src="timeline.js?v=20261227d"></script>
-<script src="replay.js?v=20261227d"></script>
-<script src="app.js?v=20261227d"></script>
-<script src="ocr.js?v=20261227d"></script>
+<script src="notify.js?v=20261227e"></script>
+<script src="vault.js?v=20261227e"></script>
+<script src="docx.js?v=20261227e"></script>
+<script src="download.js?v=20261227e"></script>
+<script src="lines.js?v=20261227e"></script>
+<script src="timeline.js?v=20261227e"></script>
+<script src="replay.js?v=20261227e"></script>
+<script src="app.js?v=20261227e"></script>
+<script src="ocr.js?v=20261227e"></script>
 </body>
 </html>
