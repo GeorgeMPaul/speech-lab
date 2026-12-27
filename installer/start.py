@@ -136,8 +136,14 @@ def window() -> None:
     def show():
         webbrowser.open(ADDRESS if is_set_up() else f"{ADDRESS}/setup.html#{key}")
 
+    def forgot():
+        webbrowser.open(f"{ADDRESS}/setup.html?reset#{key}")
+
     button = tk.Button(root, text="Open Speech Elf", command=show, state="disabled", padx=14, pady=6)
     button.pack(fill="x")
+    lost = tk.Button(root, text="Forgot password or new phone", command=forgot, state="disabled",
+                     padx=14, pady=6)
+    lost.pack(fill="x", pady=(8, 0))
 
     def leave():
         if app.poll() is None and not messagebox.askokcancel(
@@ -164,12 +170,12 @@ def window() -> None:
 
     def look():
         if app.poll() is not None:
-            button["state"] = "disabled"
+            button["state"] = lost["state"] = "disabled"
             said.set("Speech Elf has stopped. Close this window and start it again. If that "
                      f"doesn't help, send this file to the administrator:\n{HOME / 'server.log'}")
             return
         if ready.is_set() and str(button["state"]) == "disabled":
-            button["state"] = "normal"
+            button["state"] = lost["state"] = "normal"
             said.set("Running. Keep this window open while you use Speech Elf in the browser.")
             show()
         elif not ready.is_set() and time.time() - began > 60:

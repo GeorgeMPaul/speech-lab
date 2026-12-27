@@ -2,6 +2,9 @@
 The first start of the installed version (Setup.exe or the Mac app): the first account
 and the speech models, on the page setup.html.
 
+The same page gives someone who forgot the password, or lost the phone, a new login.
+It opens nothing that was saved: that still needs the old password or the recovery key.
+
 Only whoever started Speech Elf on this computer can use it. installer/start.py makes
 up a new key each time, gives it to this program and opens the page with it. Without
 that key, as with run.bat, none of this exists.
@@ -192,11 +195,13 @@ def _download(names: list[str]) -> None:
 class First(BaseModel):
     username: str = Field(max_length=64)
     password: str = Field(max_length=auth.MAX_PASSWORD)
+    reset: bool = False  # a new password and phone for someone who is here already
 
 
 class Confirm(BaseModel):
     id: str = Field(max_length=64)
     code: str = Field(max_length=16)
+    reset: bool = False
 
 
 class Choice(BaseModel):
@@ -209,6 +214,7 @@ def status():
     places.MODELS.mkdir(parents=True, exist_ok=True)
     return {
         "account": auth.anyone_can_sign_in(),
+        "names": sorted(auth.read_users()),
         "memory_gb": round(memory),
         "free": shutil.disk_usage(places.MODELS).free,
         "advised": next(size for size, least in WHISPER.items() if memory >= least),
@@ -221,14 +227,16 @@ def status():
 
 @router.post("/account")
 def first_account(req: First):
-    if auth.anyone_can_sign_in():
+    if req.reset and not auth._find_name(req.username.strip(), auth.read_users()):
+        raise HTTPException(404, "There is no account with this name here.")
+    if not req.reset and auth.anyone_can_sign_in():
         raise HTTPException(409, "There is an account already. Sign in, or ask for one.")
     return auth.start_request(req.username.strip(), req.password, "127.0.0.1")
 
 
 @router.post("/account/confirm")
 def confirm_first_account(req: Confirm):
-    auth.confirm_first(req.id, req.code)
+    auth.confirm_first(req.id, req.code, req.reset)
     return {"ok": True}
 
 
