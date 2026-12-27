@@ -12,6 +12,9 @@ on:
             "backend/first_start.py", "backend/places.py"]
 permissions:
   contents: read
+concurrency: # a newer commit replaces the build of an older one
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
 env:
   VERSION: ${{ inputs.version || '0.0.0' }}
 jobs:
