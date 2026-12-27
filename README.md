@@ -83,7 +83,7 @@ the [releases page](https://github.com/GeorgeMPaul/speech-lab/releases/latest).
 
 | | Windows | Mac |
 |---|---|---|
-| Needs | Windows 10 or 11, 64-bit | Apple chip (M1 or later), macOS 14 or later |
+| Needs | Windows 10 or 11, 64-bit | Apple chip (M1 or later), macOS 15 or later |
 | File | `Speech-Elf-Setup.exe` | `Speech-Elf.dmg` |
 | Install | Open it. No administrator password is needed. | Open it and drag Speech Elf onto Applications. |
 | The first time | If Windows says it protected your PC: **More info**, then **Run anyway**. | If macOS refuses: **System Settings > Privacy & Security > Open Anyway**. |

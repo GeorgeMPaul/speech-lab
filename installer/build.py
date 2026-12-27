@@ -150,13 +150,14 @@ def mac(version: str) -> None:
     start.write_text('#!/bin/sh\ncd "$(dirname "$0")/../Resources" || exit 1\n'
                      'exec ./python/bin/python3 -s start.py\n')
     start.chmod(0o755)
+    # Homebrew's Tesseract needs the macOS version that it was installed on, or later.
     with open(contents / "Info.plist", "wb") as f:
         plistlib.dump({
             "CFBundleName": "Speech Elf", "CFBundleDisplayName": "Speech Elf",
             "CFBundleIdentifier": "xyz.speechelf.app", "CFBundleExecutable": "speech-elf",
             "CFBundleIconFile": "icon", "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": version, "CFBundleVersion": version,
-            "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True}, f)
+            "LSMinimumSystemVersion": platform.mac_ver()[0].split(".")[0] + ".0", "NSHighResolutionCapable": True}, f)
     # Without a paid Apple certificate ("-"), macOS asks the person to allow it once.
     sign = ["codesign", "--force", "--timestamp=none", "-s", "-"]
     inside = [p for p in (contents / "Resources").rglob("*") if p.is_file() and not p.is_symlink()
