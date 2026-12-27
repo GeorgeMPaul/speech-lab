@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -167,8 +168,15 @@ def mac(version: str) -> None:
     run(*sign, disk / "Speech Elf.app")
     run("codesign", "--verify", "--strict", disk / "Speech Elf.app")
     (disk / "Applications").symlink_to("/Applications")
-    run("hdiutil", "create", "-ov", "-volname", "Speech Elf", "-srcfolder", disk, "-fs", "APFS",
-        "-format", "ULMO", OUT / "Speech-Elf.dmg")
+    for attempt in range(6):
+        try:
+            run("hdiutil", "create", "-ov", "-volname", "Speech Elf", "-srcfolder", disk, "-fs", "APFS",
+                "-format", "ULMO", OUT / "Speech-Elf.dmg")
+            break
+        except subprocess.CalledProcessError:  # "Resource busy" while macOS scans the new disk
+            if attempt == 5:
+                raise
+            time.sleep(20)
 
 
 def _is_program(path: Path) -> bool:
