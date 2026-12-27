@@ -61,8 +61,18 @@ def settings(key: str) -> dict[str, str]:
 def serve() -> None:
     """The app itself, in its own process. It ends when the window does, even after a crash."""
     def watch():
-        while sys.stdin.buffer.read(1):
-            pass
+        if WINDOWS:
+            # Not by reading stdin: while that waits, Windows can't load the speech libraries.
+            import ctypes
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.OpenProcess.restype = ctypes.c_void_p
+            kernel.WaitForSingleObject.argtypes = ctypes.c_void_p, ctypes.c_ulong
+            window = kernel.OpenProcess(0x00100000, False, int(sys.argv[-1]))  # SYNCHRONIZE
+            if window:
+                kernel.WaitForSingleObject(window, 0xFFFFFFFF)
+        else:
+            while sys.stdin.buffer.read(1):
+                pass
         os._exit(0)
     threading.Thread(target=watch, daemon=True).start()
     os.chdir(HERE / "app" / "backend")
@@ -80,8 +90,8 @@ def start(key: str) -> subprocess.Popen:
         python = python.with_name("python.exe")
     log = open(HOME / "server.log", "w", encoding="utf-8")
     return subprocess.Popen(
-        [str(python), "-s", str(Path(__file__).resolve()), "--serve"], env=settings(key),
-        stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+        [str(python), "-s", str(Path(__file__).resolve()), "--serve", str(os.getpid())],
+        env=settings(key), stdin=subprocess.DEVNULL if WINDOWS else subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
         creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
 
 
@@ -173,7 +183,7 @@ def window() -> None:
 
 def stop(app: subprocess.Popen) -> None:
     if app.poll() is None:
-        app.stdin.close()
+        app.terminate() if WINDOWS else app.stdin.close()
         try:
             app.wait(5)
         except subprocess.TimeoutExpired:

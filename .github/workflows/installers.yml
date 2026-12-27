@@ -52,7 +52,7 @@ jobs:
         run: |
           Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Speech Elf.lnk"
           foreach ($n in 1..90) { Start-Sleep 1; try { $r = Invoke-WebRequest http://localhost:8747/login.html -TimeoutSec 2; break } catch {} }
-          if (-not $r) { Get-Content "$env:LOCALAPPDATA\Speech Elf\server.log" -Tail 40; exit 1 }
+          if (-not $r) { Get-Process python* | Format-Table Id, CPU, StartTime, Path; Get-Content "$env:LOCALAPPDATA\Speech Elf\server.log" -Tail 40; exit 1 }
           "Answered after $n s"
           Get-Process pythonw | Stop-Process -Force
           Start-Sleep 5
