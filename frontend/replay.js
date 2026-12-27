@@ -1,6 +1,5 @@
 /* Speech Elf — playing a recording again while correcting its transcript. What was
-   cut out (timeline.js) is skipped once there is a transcript. Everything here
-   happens in the browser. */
+   cut out (timeline.js) is skipped. Everything here happens in the browser. */
 
 const Replay = (() => {
   "use strict";
@@ -94,7 +93,7 @@ const Replay = (() => {
     let view = "lines"; // or "text", the full text
 
     const length = () => (Number.isFinite(media.duration) ? media.duration : null);
-    const play = () => media.play().catch(() => {});
+    const play = () => { settle(); media.play().catch(() => {}); };
     const toggle = () => { if (media.paused) play(); else media.pause(); };
 
     // skip: jump over what is cut out
@@ -167,15 +166,24 @@ const Replay = (() => {
 
     /* -- stopping or repeating at the end of a part, and jumping over what is cut out -- */
 
-    // While choosing clips, everything can be heard. Afterwards only what was kept.
-    const skipping = () => !!job.pieces && (part ? part.skip : job.status === "done");
+    // Only what was kept is heard, except with Play removed clip.
+    const skipping = () => !!job.pieces && (part ? part.skip : true);
+
+    // Before playing: never start inside something that was cut out.
+    function settle() {
+      if (!skipping()) return;
+      const parts = Cuts.kept(job), now = media.currentTime;
+      // At the end of what is kept: start over, as at the end of a recording.
+      const next = (!media.ended && parts.find((p) => now < Cuts.endOf(p) - 0.05)) || parts[0];
+      if (media.ended || now < next.start || now >= Cuts.endOf(next)) media.currentTime = next.start;
+    }
 
     function atEnd() {
       if (part && repeating) { playPart(part.start, part.end, part.skip); return; }
       media.pause();
       part = null;
     }
-    function watch() {
+    function skipCuts() {
       if (media.paused) return;
       const now = media.currentTime;
       const next = skipping() && !media.seeking
@@ -188,6 +196,10 @@ const Replay = (() => {
         if (now < part.start - 0.5 || now > part.end + 1) part = null;
         else if (now >= part.end) atEnd();
       }
+    }
+    function watch() {
+      if (media.paused) return;
+      skipCuts();
       timeline.moved(true);
       showTime();
       requestAnimationFrame(watch);
@@ -209,15 +221,13 @@ const Replay = (() => {
         if (other !== media) other.pause();
       }
       setIcon(playBtn, "pause");
-      // At the end of what is kept: start over, as at the end of a recording.
-      if (skipping() && media.currentTime >= Cuts.endOf(Cuts.kept(job).at(-1)) - 0.05) {
-        media.currentTime = Cuts.kept(job)[0].start;
-      }
+      settle(); // also when started by a keyboard's play key
       requestAnimationFrame(watch);
     });
     media.addEventListener("pause", () => { setIcon(playBtn, "play"); followText(); });
     media.addEventListener("ended", () => { if (part) atEnd(); });
-    media.addEventListener("timeupdate", () => { timeline.moved(); showTime(); followText(); });
+    // skipCuts here too: a page in the background draws no frames, but still plays.
+    media.addEventListener("timeupdate", () => { skipCuts(); timeline.moved(); showTime(); followText(); });
 
     /* -- controls: all in the one player -- */
 
@@ -269,14 +279,10 @@ const Replay = (() => {
     bar.append(buttons, track, options);
 
     const replayBtn = button("Replay line", "Play the line you are correcting (Alt+R)", () => playLine());
-    const keptBtn = button("Play what’s kept", "Play what will be transcribed, without the rest", () => {
-      const parts = Cuts.kept(job);
-      playPart(parts[0].start, parts.at(-1).end ?? length() ?? Infinity, true);
-    });
     const where = make("span", "replay-where");
     const lineTools = [prevBtn, replayBtn, nextBtn, where];
     const below = make("div", "replay-bar");
-    below.append(replayBtn, where, keptBtn);
+    below.append(replayBtn, where);
 
     const cannotPlay = make("p", "replay-problem hidden",
       "This browser can’t play this type of file. It can still be transcribed. " +
@@ -343,7 +349,6 @@ const Replay = (() => {
       viewBtn.classList.toggle("hidden", !lines);
       viewBtn.textContent = showLines ? "Full text" : "Lines";
       for (const el of lineTools) el.classList.toggle("hidden", !lines);
-      keptBtn.classList.toggle("hidden", lines || !job.pieces);
       playing = -1;
       if (showLines) {
         const top = segBox.scrollTop;

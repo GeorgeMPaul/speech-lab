@@ -282,7 +282,7 @@ const Timeline = (() => {
     endTime.placeholder = "end";
     const hearBtn = button("Play clip", "Play only the chosen clip", () => {
       const p = pieces()[chosen()];
-      player.playPart(p.start, p.end ?? length() ?? Infinity);
+      player.playPart(p.start, p.end ?? length() ?? Infinity, p.keep);
     });
     const which = make("span", "tl-which");
     const total = make("span", "tl-total");
@@ -381,6 +381,7 @@ const Timeline = (() => {
       startTime.value = fmtTime(p.start);
       endTime.value = p.end == null ? (most ? fmtTime(most) : "") : fmtTime(p.end);
       startTime.disabled = endTime.disabled = !can || !p.keep;
+      hearBtn.textContent = p.keep ? "Play clip" : "Play removed clip";
       removeBtn.textContent = p.keep ? "Remove clip" : "Restore clip";
       removeBtn.disabled = !can || (p.keep && clipCount === 1);
       for (const b of [splitBtn, startBtn, endBtn]) b.disabled = !can || !!media.error;
