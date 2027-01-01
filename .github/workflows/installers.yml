@@ -41,7 +41,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: python installer/build.py $env:VERSION
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Speech-Elf-Setup
           path: build/Speech-Elf-Setup.exe
@@ -94,7 +94,7 @@ jobs:
           pip install -q pillow
       - name: Build
         run: python installer/build.py "$VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Speech-Elf-Mac
           path: build/Speech-Elf.dmg
